@@ -90,6 +90,32 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p["glb_b64"] = base64.b64encode(Path(g["path"]).read_bytes()).decode()
             p["align"] = g.get("align") or align_glb(g["path"], s)
         people.append(p)
+    # ground contact for uncalibrated (moving-camera) clips: in boxing at least one foot is practically always on
+    # the floor, so each frame is shifted vertically until the lowest sole point touches y = 0 (smoothed 0.2 s).
+    # Calibrated static-camera clips are already foot-locked and keep real jumps.
+    from scipy.signal import savgol_filter
+    K0 = {n: i for i, n in enumerate(kp_names)}
+    soles = [K0[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe", "l_toe", "r_toe")
+             if n in K0]
+    for p in people:
+        if p.get("calibrated") or not soles:
+            continue
+        k = np.array(p["kp3d"])
+        low = k[:, soles, 1].min(1)
+        n_ = len(low)
+        wdw = max(5, int(0.2 * fps) | 1)
+        dy = -(savgol_filter(low, min(wdw, n_ - (1 - n_ % 2)), 2) if n_ >= 7 else low)
+        k[..., 1] += dy[:, None]
+        p["kp3d"] = np.round(k, 3).tolist()
+        if p.get("align"):
+            a = np.array(p["align"]["t"])
+            a[:, 1] += dy[:len(a)]
+            p["align"]["t"] = a.tolist()
+        p["grounded"] = True
+        p["ground_dy"] = np.round(dy, 4).tolist()
+        print(f"      ground contact ({p['role']}): vertical correction median {np.median(np.abs(dy)) * 100:.0f} cm, "
+              f"max {np.abs(dy).max() * 100:.0f} cm")
+
     # centre the scene on the athlete's average floor position (ring centre); shift everything consistently
     ath = next((p for p in people if p["role"] == "athlete"), people[0])
     K = {n: i for i, n in enumerate(kp_names)}
@@ -107,6 +133,19 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p["align"]["t"] = np.round(a, 4).tolist()
         for fp in p.get("footprints", []):
             fp["pos"] = [round(fp["pos"][0] - cx, 3), round(fp["pos"][1] - cz, 3)]
+    # bake alignment (incl. centring) into the glb root: ONE interpolated root motion, no spinning between frames
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    from glb_bake_root import bake
+    for p in people:
+        if p.get("align") and glbs:
+            tid = next(t_ for t_, r_ in roles.items() if r_ == p["role"])
+            src = Path(glbs[tid]["path"])
+            baked = src.with_name(src.stem + "_baked.glb")
+            p95, mx = bake(src, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
+            print(f"      baked root motion into glb: root rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
+            p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
+            p.pop("align")
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:

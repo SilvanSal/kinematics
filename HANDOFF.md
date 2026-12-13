@@ -39,8 +39,14 @@ with file:// in the browser pane. The pane has no network: everything must be in
 - HF login done (user account), checkpoint `facebook/sam-3d-body-dinov3` downloaded (~/.cache/huggingface).
   Extra deps installed: termcolor (+ whatever `torch.hub` DINOv3 needed). 0.31 s/frame, 3.6 GB VRAM ("body" mode).
 - `python -m ma.cli videos/<clip>.mp4 --backend sam3d --time-base realtime` → realistic MHR dummy in the viewer.
-- **Mesh alignment:** SAM keeps the global orientation outside `mhr_model_params`, so the glb is aligned per frame
-  (`viewer_data.align_glb`: Umeyama of glb FK joints vs SAM joints, ~1 mm residual) → `align.{q,t,s}`, slerped in viewer.
+- **Mesh alignment:** SAM keeps the global orientation outside `mhr_model_params` (the exported root rotation jumps
+  up to 180 deg/frame), so the glb is aligned per frame (`viewer_data.align_glb`: Umeyama of glb FK joints vs SAM
+  joints, ~1 mm) and the composite is **baked into the glb root** (`tools/glb_bake_root.py`) → ONE interpolated root
+  motion. BUG FIXED (user report): interpolating the glb root and a separate align transform independently spun and
+  lifted the body BETWEEN frames (exact at whole frames only). Lesson: always check fractional times, not just frames.
+- **Ground contact** for uncalibrated (moving-camera) clips: per-frame vertical shift so the lowest sole point is on
+  the floor (smoothed 0.2 s); stored as `ground_dy`. Fixed "floating" (117/531 frames → 0). Horizontal camera motion
+  is NOT removed yet (needs stabilisation, §4c item 4).
 - glb: identity baked, morph targets + constant channels stripped (LOD3 clip 531 frames ≈ 1.7 MB).
 - Excerpts for the in-app browser (≈1.2 MB file limit): `python -m ma.export_viewer <clip> --range 55:105 --lod 5`.
   Full clips: open `out/<clip>/viewer.html` in Chrome.

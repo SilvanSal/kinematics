@@ -39,6 +39,7 @@ def excerpt(clip, a, b, lod=3):
         fr = p["frames"][a:b]
         f0, f1 = fr[0], fr[-1]
         p["frames"], p["kp3d"] = fr, p["kp3d"][a:b]
+        full_gdy = p.get("ground_dy")
         p["events"] = [e for e in p["events"] if f0 <= e["frame_start"] and e["frame_end"] <= f1]
         p["combos"] = [c for c in p["combos"] if f0 / d["fps"] <= c["t_start"] and c["t_end"] <= f1 / d["fps"]]
         if p.get("footprints"):
@@ -57,8 +58,18 @@ def excerpt(clip, a, b, lod=3):
                                 sub.with_suffix(".glb"), d["fps"], lod=lod)
             p["glb_b64"] = base64.b64encode(glb.read_bytes()).decode()
             p["align"] = VD.align_glb(glb, {"joints": s["joints"][a:b]})
-            off = d.get("scene_offset", [0, 0, 0])            # same centring as the full clip
-            p["align"]["t"] = [[x + off[0], y + off[1], z + off[2]] for x, y, z in p["align"]["t"]]
+            off = d.get("scene_offset", [0, 0, 0])            # same centring + ground contact as the full clip
+            gdy = (full_gdy or [0.0] * (b + 1))[a:b]
+            p["align"]["t"] = [[x + off[0], y + off[1] + g, z + off[2]] for (x, y, z), g in zip(p["align"]["t"], gdy)]
+            import sys
+            sys.path.insert(0, str(ROOT / "tools"))
+            from glb_bake_root import bake
+            baked = glb.with_name(glb.stem + "_baked.glb")
+            p95, mx = bake(glb, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
+            print(f"      baked root motion: rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
+            p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
+            p.pop("align")
+            p.pop("ground_dy", None)
     lmf = ROOT / "models" / "mhr" / f"landmarks_lod{lod}.json"
     if lmf.exists():
         d["landmark_vertices"] = {k: v["vertex"] for k, v in json.loads(lmf.read_text(encoding="utf-8")).items()}
