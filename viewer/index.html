@@ -559,14 +559,43 @@ addEventListener('keydown', e => {
   labelKey(e.key.toLowerCase());
 });
 document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
+let stepTarget = null;            // frame to land on after a pause triggered by a frame step / slider
+function goFrame(k){
+  const v = $('#lab_vid');
+  if (!videoMaster()){ showPlaying(false); seek(k / data.fps); return; }
+  if (!v.paused){ stepTarget = k; v.pause(); return; }      // the pause event lands on k
+  v.currentTime = (k + 0.5) / data.fps; fromVideo = true; seek(k / data.fps); fromVideo = false;
+}
+const showPlaying = on => { playing = on; $('#play').textContent = on ? '❚❚ Pause' : '▶ Play'; $('#lab_play').textContent = on ? '❚❚ Pause' : '▶ Play ¼×'; };
+// in the Labels tab the video element's own state is the only truth: buttons ask it to play/pause, its events update
+// the buttons and the 3D (no second clock that can disagree)
 const setPlay = on => {
-  playing = on; $('#play').textContent = on ? '❚❚ Pause' : '▶ Play'; $('#lab_play').textContent = on ? '❚❚ Pause' : '▶ Play ¼×';
-  if (videoMaster()){ const v = $('#lab_vid'); if (on){ v.playbackRate = speed; v.play().catch(() => {}); } else { v.pause(); const k = Math.floor(v.currentTime * data.fps + 1e-3); v.currentTime = (k + 0.5) / data.fps; fromVideo = true; seek(k / data.fps); fromVideo = false; } }
+  if (!videoMaster()){ showPlaying(on); return; }
+  const v = $('#lab_vid');
+  if (on){
+    if (v.ended || v.currentTime >= v.duration - 1.5 / data.fps) v.currentTime = tStart;   // at the end: start again
+    v.playbackRate = speed; v.play().catch(() => {});
+  } else v.pause();
 };
+{
+  const v = $('#lab_vid');
+  v.addEventListener('play', () => { if (videoMaster()) showPlaying(true); });
+  v.addEventListener('pause', () => {                     // also fired at the end of the video
+    if (!videoMaster()) return;
+    showPlaying(false);
+    let k = Math.min(Math.floor(v.currentTime * data.fps + 1e-3), Math.round(duration * data.fps));
+    if (stepTarget !== null){ k = stepTarget; stepTarget = null; }
+    if (!v.ended) v.currentTime = (k + 0.5) / data.fps;
+    fromVideo = true; seek(k / data.fps); fromVideo = false;
+  });
+}
 $('#lab_play').onclick = () => { if (!playing){ speed = 0.25; document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x.dataset.speed === '0.25')); } setPlay(!playing); $('#lab_play').blur(); };
+$('#tab_v').addEventListener('click', () => { const v = $('#lab_vid'); if (!v.paused) v.pause(); showPlaying(false); });
+$('#tab_a').addEventListener('click', () => { const v = $('#lab_vid'); if (!v.paused) v.pause(); showPlaying(false); });
 $('#lab_vid').onclick = () => $('#lab_play').click();
-$('#lab_back').onclick = () => { setPlay(false); seek((Math.round(t * data.fps) - 1) / data.fps); };
-$('#lab_fwd').onclick = () => { setPlay(false); seek((Math.round(t * data.fps) + 1) / data.fps); };
+const curFrame = () => videoMaster() ? Math.floor($('#lab_vid').currentTime * data.fps + 1e-3) : Math.round(t * data.fps);
+$('#lab_back').onclick = () => { goFrame(curFrame() - 1); $('#lab_back').blur(); };
+$('#lab_fwd').onclick = () => { goFrame(curFrame() + 1); $('#lab_fwd').blur(); };
 $('#lab_vid').requestVideoFrameCallback?.(onVideoFrame);
 $('#lab_save').onclick = async () => {
   try { const r = await fetch(`/api/labels/${labelClip}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: LABELS }) });
@@ -634,10 +663,10 @@ function setCam(mode){
   camera.position.set(tg.x + off.x, mode==='top' ? tg.y + off.y : 1.35, tg.z + off.z);
 }
 
-$('#slider').oninput = e => { playing=false; $('#play').textContent='▶ Play'; seek(+e.target.value); };
-$('#play').onclick = () => setPlay(!playing);
-$('#prev').onclick = () => seek(t - 1/data.fps); $('#next').onclick = () => seek(t + 1/data.fps);
-document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(t); });
+$('#slider').oninput = e => { if (videoMaster()) goFrame(Math.round(+e.target.value * data.fps)); else { showPlaying(false); seek(+e.target.value); } };
+$('#play').onclick = () => { setPlay(!playing); $('#play').blur(); };
+$('#prev').onclick = () => { goFrame(curFrame() - 1); $('#prev').blur(); }; $('#next').onclick = () => { goFrame(curFrame() + 1); $('#next').blur(); };
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); $('#lab_vid').playbackRate = speed; b.blur(); seek(t); });
 $('#trailparts').innerHTML = Object.entries(TPARTS).map(([k, v]) => `<label><input type="checkbox" data-part="${k}" ${D.trails[k] ? 'checked' : ''}> ${v[0]}</label>`).join('');
 document.querySelectorAll('[data-part]').forEach(el => el.onchange = () => { D.trails[el.dataset.part] = el.checked; saveD(); legend(); seek(t); });
 $('#d_tlen').value = D.tlen; $('#d_tlen').onchange = e => { D.tlen = Math.max(.2, +e.target.value || .7); saveD(); seek(t); };
@@ -647,7 +676,7 @@ $('#cam').onchange = e => setCam(e.target.value);
 for (const k of ['skel','joints','marks','angles','com','prints','grid']){ const el = $('#d_' + k); el.checked = D[k]; el.onchange = () => { D[k] = el.checked; saveD(); applyDisplay(); seek(t); }; }
 $('#d_thick').value = D.thick; $('#d_thick').oninput = e => { D.thick = +e.target.value; saveD(); seek(t); };
 for (const k of ['body','skelcol']){ const el = $('#d_' + k); el.value = D[k]; el.onchange = () => { D[k] = el.value; saveD(); applyDisplay(); seek(t); }; }
-addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
+addEventListener('keydown', e => { if (e.key===' ') { e.preventDefault(); if (!e.repeat) { document.activeElement?.blur?.(); $('#play').click(); } } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
 
 const clock = new THREE.Clock(); let fpsN = 0, fpsT = 0, fps = 0;
 function loop(){
