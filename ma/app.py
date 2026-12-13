@@ -100,8 +100,8 @@ def _run(jid, args, stage):
 def stage_prepare(jid):
     try:
         job = _load()[jid]
+        ffdir = _ffmpeg_dir()          # before any yt-dlp call: it caches "ffmpeg not found" per process
         import yt_dlp
-        import imageio_ffmpeg
         from . import research as RS
         _update(jid, stage="metadata")
         with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "js_runtimes": {"node": {}}}) as ydl:
@@ -132,7 +132,7 @@ def stage_prepare(jid):
         vdir.mkdir(exist_ok=True)
         out_tmpl = str(vdir / f"{job['clip']}.%(ext)s")
         opts = {"quiet": True, "js_runtimes": {"node": {}}, "outtmpl": out_tmpl, "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
-                "merge_output_format": "mp4", "ffmpeg_location": _ffmpeg_dir(),
+                "merge_output_format": "mp4", "ffmpeg_location": ffdir,
                 "force_keyframes_at_cuts": True}
         s0, s1 = _tsec(job.get("start")), _tsec(job.get("end"))
         if s0 is not None or s1 is not None:
@@ -273,6 +273,7 @@ app.mount("/out", StaticFiles(directory=ROOT / "out"), name="out")
 
 def main():
     import uvicorn
+    _ffmpeg_dir()
     # resume jobs that were interrupted mid-analysis are left as they are (visible in the list)
     uvicorn.run(app, host="127.0.0.1", port=8765, log_level="warning")
 
