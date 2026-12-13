@@ -113,6 +113,13 @@ def main():
     events_by_tid, combos_by_tid, meta = {}, {}, {}
     for tid in roles:
         evs, m = E.detect_punches(sk[tid], fps, stance_override=args.stance if roles[tid] == "athlete" else None)
+        from . import body_params, footwork as FW
+        evs = body_params.augment(evs, sk[tid], fps)
+        sk_fw = dict(sk[tid], J=sk[tid].get("J", pose3d.J),
+                     xyz=sk[tid]["xyz"] + sk[tid].get("root", np.zeros((len(sk[tid]["xyz"]), 3)))[:, None, :])
+        fw = FW.analyse(sk_fw, fps, m.get("forward", [0, 0, 1]))
+        m["footwork"] = fw
+        print(f"      footwork: {fw['summary']}")
         events_by_tid[tid], meta[tid] = evs, m
         combos_by_tid[tid] = E.combinations(evs)
         print(f"[5/6] {roles[tid]}: stance {m.get('stance')}, {len(evs)} punches: "
@@ -156,10 +163,14 @@ def main():
             ev_ids.append(eid)
             timed = args.time_base == "realtime"
             for name, (val, unit) in ev["params"].items():
-                if not timed and unit in ("m/s", "m/s2", "ms"):
+                if not timed and unit in ("m/s", "m/s2", "ms", "bool"):
                     continue  # no absolute time-based values without a confirmed time base
                 con.execute("INSERT INTO parameters(event_id,name,value,unit) VALUES(?,?,?,?)",
                             (eid, name, val, unit))
+        for fe in meta[tid].get("footwork", {}).get("events", []):
+            db.insert(con, "events", track_id=track_id, kind="footwork", label=fe["label"], token=fe["token"],
+                      frame_start=fe["frame_start"], frame_end=fe["frame_end"], t_start=fe["frame_start"] / fps,
+                      t_end=fe["frame_end"] / fps, descriptor={"detail": fe["detail"]}, label_source="rules")
         for c in combos_by_tid[tid]:
             db.insert(con, "sequences", track_id=track_id, tokens=c["tokens"],
                       event_ids=[ev_ids[i] for i in c["idx"]], gaps_ms=c["gaps_ms"],

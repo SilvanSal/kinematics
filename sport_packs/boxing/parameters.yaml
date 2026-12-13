@@ -1,0 +1,33 @@
+# Parameter catalog (boxing). trust: how much a single-camera video measurement can be relied on.
+#   high   = validated or geometrically robust from video (Lahkar et al. 2022: segment velocities, shoulder/elbow flex-ext)
+#   medium = plausible, not yet validated for monocular video
+#   low    = known to be unreliable from video (wrist angles, twist rotations); shown, never scored
+# needs_time_base: only computed when real-time vs slow-mo is confirmed for the shot.
+punch:
+  peak_fist_speed_fit:        {unit: m/s,  trust: high,   needs_time_base: true,  source: "min-jerk fit; research/accel_sim.py"}
+  peak_fist_accel_fit:        {unit: m/s2, trust: medium, needs_time_base: true}
+  elbow_at_extension:         {unit: deg,  trust: high,   source: "Lahkar 2022: elbow flexion/extension RMSD 7.4 deg (multi-camera)"}
+  extension_reach:            {unit: arm_len, trust: high}
+  time_to_extension:          {unit: ms,   trust: high,   needs_time_base: true}
+  return_time:                {unit: ms,   trust: high,   needs_time_base: true}
+  pelvis_rotation:            {unit: deg,  trust: medium}
+  shoulder_rotation:          {unit: deg,  trust: medium}
+  hip_shoulder_sep_at_onset:  {unit: deg,  trust: medium}
+  chain_pelvis_to_fist_ms:    {unit: ms,   trust: medium, needs_time_base: true}
+  chain_shoulder_to_fist_ms:  {unit: ms,   trust: medium, needs_time_base: true}
+  guard_hand_to_chin:         {unit: m,    trust: medium}
+  # --- from MHR virtual markers (SAM 3D Body backend only)
+  seg_peak_speed_thorax:      {unit: m/s,  trust: high,   needs_time_base: true, source: "Lahkar 2022: segment velocities R2 0.96-0.98"}
+  seg_peak_speed_upperarm:    {unit: m/s,  trust: high,   needs_time_base: true}
+  seg_peak_speed_forearm:     {unit: m/s,  trust: high,   needs_time_base: true}
+  seg_peak_speed_hand:        {unit: m/s,  trust: high,   needs_time_base: true, reference: "elite shadowboxing ~7-7.5 m/s"}
+  chain_order_ok:             {unit: bool, trust: medium, needs_time_base: true, description: "segment speed peaks ordered thorax <= upper arm <= forearm <= hand"}
+  chain_spread_ms:            {unit: ms,   trust: medium, needs_time_base: true, description: "time from thorax peak to hand peak"}
+  chest_rotation:             {unit: deg,  trust: medium, description: "nipple-line yaw change onset -> extension"}
+  pelvis_rotation_markers:    {unit: deg,  trust: medium, description: "ASIS-line yaw change onset -> extension"}
+  chest_pelvis_sep_onset:     {unit: deg,  trust: medium}
+  punch_shoulder_elevation:   {unit: torso, trust: medium, description: "punching-side acromion above sternum at extension (shoulder up to protect the chin)"}
+  guard_shoulder_elevation:   {unit: torso, trust: medium}
+  chin_above_shoulders:       {unit: torso, trust: medium, description: "chin tuck at extension: smaller = more protected"}
+  punch_clavicle_elevation:   {unit: deg,  trust: low,    description: "MHR clavicle joint angle (rz); SAM accuracy on clavicles not validated"}
+  wrist_angle:                {unit: deg,  trust: low,    source: "Lahkar 2022: wrist angles poor agreement; gloves"}

@@ -76,6 +76,10 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                  events=[{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
                                              "frame_end", "confidence")} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        fw = meta[tid].get("footwork")
+        if fw:
+            p["footwork"] = [{k: e[k] for k in ("label", "token", "frame_start", "frame_end", "detail")} for e in fw["events"]]
+            p["footwork_summary"] = fw["summary"]
         if calib and tid in calib:
             c = calib[tid]
             p["footprints"] = c["footprints"]

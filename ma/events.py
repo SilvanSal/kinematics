@@ -135,6 +135,8 @@ def detect_punches(sk, fps, stance_override=None):
                                   distance=max(1, int(seg["min_gap_ms"] / 1000 * fps)))
         for p, lb, rb in zip(peaks, props["left_bases"], props["right_bases"]):
             # onset: last frame before the peak where reach is near its pre-punch minimum
+            lb = max(lb, p - int(0.4 * fps))          # a punch extends in < 0.4 s: don't reach back into idle guard time
+            rb = min(rb, p + int(0.5 * fps))
             a = lb + int(np.argmin(reach[lb:p + 1])) if p > lb else lb
             seg_speed = speed[a:p + 1]
             if not len(seg_speed) or seg_speed.max() < seg["min_peak_speed"]:

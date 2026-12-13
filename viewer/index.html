@@ -18,6 +18,7 @@
   #slider { width:100%; margin:0; position:absolute; top:16px; }
   .mark { position:absolute; top:0; transform:translateX(-50%); font-size:11px; font-weight:700; padding:1px 4px; border-radius:4px; background:#2a3440; cursor:pointer; white-space:nowrap; }
   .mark.opp { top:auto; bottom:-2px; background:#3a2a20; color:var(--opp); }
+  .mark.fw { top:auto; bottom:-2px; background:#1f2b22; color:#8fe39c; font-weight:600; }
   .ev { display:flex; justify-content:space-between; padding:4px 6px; border-radius:5px; cursor:pointer; }
   .ev:hover { background:#262d36; } .ev.active { background:#3a3520; color:var(--hl); }
   .tok { font-weight:700; color:var(--accent); width:28px; display:inline-block; }
@@ -56,6 +57,7 @@
     <h2>Athlete</h2><div id="ath"></div>
     <h2>Punches</h2><div id="evlist"></div>
     <h2>Combinations</h2><div id="combos"></div>
+    <h2>Footwork</h2><div id="fw"></div>
   </div>
 </div>
 <script type="module">
@@ -249,7 +251,10 @@ async function loadClip(name){
   $('#ath').innerHTML = cam + `<div>Stance: <b>${a.stance}</b> · ${a.steps ? a.steps.length + ' steps' : ''}</div><div class="muted">${data.backend} · body: ${a.glb_b64||a.glb_url ? 'MHR rig' : 'keypoints only'} · ${data.fps.toFixed(0)} fps video · ${a.kp3d.length} frames</div>`;
   $('#evlist').innerHTML = a.events.map((e,i)=>`<div class="ev" data-t="${e.frame_start/data.fps}" data-i="${i}"><span><span class="tok">${e.token}</span>${NAMES[e.label]||'?'}</span><span class="muted">${e.target} · ${(e.confidence*100|0)}%</span></div>`).join('') || '<span class="muted">none detected</span>';
   $('#combos').innerHTML = a.combos.map(c=>`<div class="combo" data-t="${c.t_start}">${c.tokens} <span class="muted">(${c.gaps_ms.join(', ')} ms)</span></div>`).join('') || '<span class="muted">none</span>';
+  const fs = a.footwork_summary;
+  $('#fw').innerHTML = fs ? `<div class="muted">stance: ${Object.entries(fs.stance_share).filter(([k,v])=>v>0.02).map(([k,v])=>k+' '+Math.round(v*100)+'%').join(', ')}<br>${fs.n_steps} steps · ${fs.n_pivots} pivots · ${fs.n_switches} stance switches<br>stance width ${fs.stance_width_leg} leg lengths</div>` : '<span class="muted">-</span>';
   const tl = $('#timeline'); tl.querySelectorAll('.mark').forEach(m=>m.remove());
+  data.people.filter(p => p.role==='athlete').forEach(p => (p.footwork||[]).forEach(e => { const m = document.createElement('div'); m.className = 'mark fw'; m.textContent = e.token; m.title = `${e.label}: ${e.detail}`; m.style.left = (e.frame_start/data.fps/duration*100)+'%'; m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
   data.people.forEach(p => p.events.forEach(e => { const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = (e.frame_peak/data.fps/duration*100)+'%'; m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
   document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
   const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);

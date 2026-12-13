@@ -38,6 +38,8 @@ segmentation:
   min_peak_speed: 2.0          # arm lengths / s  (filters guard adjustments)
   min_extension_gain: 0.20     # reach increase in arm lengths during the event
   min_gap_ms: 120              # two peaks closer than this = one event
+  max_extension_ms: 400        # onset searched at most this long before the extension peak
+  max_return_ms: 500
 
 combinations:
   max_gap_ms: 600              # longer pause between punches = new combination
