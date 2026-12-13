@@ -1,0 +1,40 @@
+# Movement card: rear straight (cross). DRAFT: to be filled by Claude's research.
+# Cue scope separates FUNDAMENTALS (valid for every boxer) from STYLE material
+# (only valid within a school, e.g. peek-a-boo). Pro data later checks each claim:
+# a fundamental should hold across ~all pros (low spread); a style cue only within its cluster.
+movement:
+  id: boxing.cross
+  action: cross
+  phases:
+    - id: load
+      intent: "Store rotation: rear hip loads, weight on the ball of the rear foot"
+      weight: {rear: 0.6, front: 0.4}
+      tension: {braced: [core], relaxed: [shoulders, punching hand]}
+      parameters: [hip_shoulder_separation, rear_knee_flex]
+    - id: drive
+      intent: "Fire from the floor: foot → hip → shoulder → fist"
+      weight: {shift: "rear → front"}
+      tension: {braced: [core, lats], relaxed: ["fist until contact"]}
+      breathing: "sharp exhale"
+      parameters: [rear_heel_pivot, kinetic_chain_order, peak_fist_speed]
+    - id: retract
+      intent: "Return on the same line, faster than it went out"
+      parameters: [return_time_ratio, lead_hand_at_chin]
+  cues:
+    - text: "Turn the back foot like squashing a bug; the hip throws the hand"
+      focus: external
+      phase: drive
+      scope: fundamental
+      source: {type: instructor, ref: TODO, t: null}
+      fixes: [arm_punch]
+    - text: "Throw the cross off a slip, rotating up out of the dip"
+      focus: internal
+      phase: load
+      scope: {style: peekaboo}
+      source: {type: instructor, ref: TODO, t: null}
+      fixes: []
+  invariants: []         # learned from pro data
+  style_parameters: []   # learned from pro data
+  faults:
+    - id: arm_punch
+      signature: "pelvis peak angular velocity comes after fist peak velocity"

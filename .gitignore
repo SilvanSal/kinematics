@@ -1,0 +1,18 @@
+# environments & third-party code
+.venv/
+.venv-mhr/
+third_party/
+viewer/node_modules/
+__pycache__/
+*.pyc
+# large / derived / licensed data (videos are never stored; models are downloaded)
+videos/
+models/*
+!models/mhr/
+models/mhr/*
+!models/mhr/landmarks_lod1.json
+!models/mhr/param_names.json
+out/
+data/*.db
+viewer/data/
+screens/*.mp4

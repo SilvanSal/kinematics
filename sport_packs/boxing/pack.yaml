@@ -1,0 +1,14 @@
+name: Boxing
+id: boxing
+version: 0.1
+status: building          # researching | building | validating | ready
+units: m
+files:
+  actions: actions.yaml
+  movements: [cross.yaml]
+  scene: scene.json
+  scene_builder: build_scene.py
+known_limits:
+  - "3D lift (MediaPipe placeholder) is poor on backlit silhouettes: arms don't fully extend in 3D. 2D timing + 2D elbow angle compensate for recognition."
+  - "Recognition validated only on 2 free stock clips; needs a labelled test set of my own footage."
+styles: [classic, peekaboo, philly_shell, out_boxer]

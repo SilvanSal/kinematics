@@ -1,0 +1,422 @@
+{
+ "sport": "boxing",
+ "name": "Standard boxing ring",
+ "units": "m",
+ "camera": {
+  "target": [
+   0,
+   1.0,
+   0
+  ],
+  "position": [
+   3.2,
+   2.0,
+   4.2
+  ]
+ },
+ "background": "#f4f5f7",
+ "floor": {
+  "color": "#e9eaec",
+  "size": 30
+ },
+ "primitives": [
+  {
+   "type": "box",
+   "name": "platform",
+   "size": [
+    7.3,
+    0.9,
+    7.3
+   ],
+   "pos": [
+    0,
+    -0.46,
+    0
+   ],
+   "color": "#d9d9d6"
+  },
+  {
+   "type": "box",
+   "name": "canvas",
+   "size": [
+    7.3,
+    0.01,
+    7.3
+   ],
+   "pos": [
+    0,
+    -0.005,
+    0
+   ],
+   "color": "#f2f2f0",
+   "receiveShadow": true
+  },
+  {
+   "type": "cylinder",
+   "name": "post",
+   "radius": 0.05,
+   "height": 1.45,
+   "pos": [
+    -3.1109999999999998,
+    0.725,
+    -3.1109999999999998
+   ],
+   "color": "#bfbfbf"
+  },
+  {
+   "type": "box",
+   "name": "corner_pad",
+   "size": [
+    0.16,
+    1.11,
+    0.16
+   ],
+   "pos": [
+    -3.05,
+    0.865,
+    -3.05
+   ],
+   "color": "#c8102e"
+  },
+  {
+   "type": "cylinder",
+   "name": "post",
+   "radius": 0.05,
+   "height": 1.45,
+   "pos": [
+    3.1109999999999998,
+    0.725,
+    3.1109999999999998
+   ],
+   "color": "#bfbfbf"
+  },
+  {
+   "type": "box",
+   "name": "corner_pad",
+   "size": [
+    0.16,
+    1.11,
+    0.16
+   ],
+   "pos": [
+    3.05,
+    0.865,
+    3.05
+   ],
+   "color": "#1f4fbf"
+  },
+  {
+   "type": "cylinder",
+   "name": "post",
+   "radius": 0.05,
+   "height": 1.45,
+   "pos": [
+    3.1109999999999998,
+    0.725,
+    -3.1109999999999998
+   ],
+   "color": "#bfbfbf"
+  },
+  {
+   "type": "box",
+   "name": "corner_pad",
+   "size": [
+    0.16,
+    1.11,
+    0.16
+   ],
+   "pos": [
+    3.05,
+    0.865,
+    -3.05
+   ],
+   "color": "#ffffff"
+  },
+  {
+   "type": "cylinder",
+   "name": "post",
+   "radius": 0.05,
+   "height": 1.45,
+   "pos": [
+    -3.1109999999999998,
+    0.725,
+    3.1109999999999998
+   ],
+   "color": "#bfbfbf"
+  },
+  {
+   "type": "box",
+   "name": "corner_pad",
+   "size": [
+    0.16,
+    1.11,
+    0.16
+   ],
+   "pos": [
+    -3.05,
+    0.865,
+    3.05
+   ],
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    0.41,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    0.41,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    0.41,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    0.41,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    0.41,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    0.41,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    0.41,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    0.41,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    0.71,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    0.71,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    0.71,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    0.71,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    0.71,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    0.71,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    0.71,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    0.71,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    1.02,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    1.02,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    1.02,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    1.02,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    1.02,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    1.02,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    1.02,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    1.02,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    1.32,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    1.32,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    1.32,
+    -3.05
+   ],
+   "to": [
+    3.05,
+    1.32,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    3.05,
+    1.32,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    1.32,
+    3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  },
+  {
+   "type": "tube",
+   "name": "rope",
+   "from": [
+    -3.05,
+    1.32,
+    3.05
+   ],
+   "to": [
+    -3.05,
+    1.32,
+    -3.05
+   ],
+   "radius": 0.022,
+   "color": "#ffffff"
+  }
+ ],
+ "sources": [
+  "TODO: cite ring dimension rules found in the research step"
+ ]
+}

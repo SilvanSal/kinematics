@@ -1,0 +1,32 @@
+# Movement Analysis
+
+AI video analysis of sports technique (starting with boxing): phone video → tracked 3D skeleton →
+recognised actions (punch numbers 1–6) → combinations → parameters → comparison with pro references.
+
+- Concept & research: [RESEARCH.md](RESEARCH.md)
+- UI & user journey: [docs/UI_DESIGN.md](docs/UI_DESIGN.md)
+- How Claude sets up a new sport: [sport_packs/_recipe/SETUP_PIPELINE.md](sport_packs/_recipe/SETUP_PIPELINE.md)
+
+## Run (prototype CLI)
+```powershell
+.venv\Scripts\python -m ma.cli videos\my_clip.mp4 --time-base realtime          # writes out\my_clip\1_select_person.jpg
+.venv\Scripts\python -m ma.cli videos\my_clip.mp4 --athlete 1 --opponent 2      # pick people by the numbers on that image
+.venv\Scripts\python -m ma.export_viewer my_clip                                # out\my_clip\viewer.html (offline 3D replay)
+```
+Outputs per clip in `out/<clip>/`: person-selection image, overlay video, punch keyframes, skeleton files, standalone 3D viewer.
+Results go to `data/movement.db` (no videos stored).
+
+## Layout
+```
+ma/            pipeline: video (cuts), track (YOLO11-pose + ByteTrack), quality (full-body segments),
+               pose3d (3D lift, MediaPipe placeholder), events (punches → tokens → combos), render, db, cli
+sport_packs/   per-sport knowledge: actions + recognition rules, movement cards (intent/cues), scene (3D environment)
+viewer/        three.js 3D viewer (dummy in the sport's environment)
+research/      experiments (acceleration accuracy simulation)
+```
+
+## Status (prototype v0.1)
+- Works: tracking, person selection, full-body segment detection, 2D-timed punch detection, jab/cross recognition on a
+  side-view clip, combinations, overlay video, 3D viewer with boxing ring.
+- Weak: 3D lift (MediaPipe) on difficult footage, so it gets replaced by SAM 3D Body / GVHMR on GPU (CUDA torch).
+- Not validated yet: needs a labelled set of my own full-body clips.

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Movement Analysis – 3D Viewer</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --text:#e6e8eb; --muted:#8a939e; --accent:#2ea6ff; --opp:#ff8a3d; --hl:#ffd23f; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,Segoe UI,sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns: 1fr 310px; grid-template-rows: 1fr auto; height:100%; }
+  #scene { grid-row:1; grid-column:1; position:relative; }
+  #side { grid-row:1 / span 2; grid-column:2; background:var(--panel); padding:14px; overflow:auto; border-left:1px solid #2a313a; }
+  #bar { grid-row:2; grid-column:1; background:var(--panel); padding:10px 14px; border-top:1px solid #2a313a; }
+  h1 { font-size:15px; margin:0 0 10px; } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 6px; }
+  select,button { background:#262d36; color:var(--text); border:1px solid #38414c; border-radius:6px; padding:5px 9px; font:inherit; cursor:pointer; }
+  button.on { background:var(--accent); border-color:var(--accent); color:#001; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  #timeline { position:relative; height:34px; margin-top:8px; }
+  #slider { width:100%; margin:0; position:absolute; top:16px; }
+  .mark { position:absolute; top:0; transform:translateX(-50%); font-size:11px; font-weight:700; padding:1px 4px; border-radius:4px; background:#2a3440; cursor:pointer; white-space:nowrap; }
+  .mark.opp { top:auto; bottom:-2px; background:#3a2a20; color:var(--opp); }
+  .ev { display:flex; justify-content:space-between; padding:4px 6px; border-radius:5px; cursor:pointer; }
+  .ev:hover { background:#262d36; } .ev.active { background:#3a3520; color:var(--hl); }
+  .tok { font-weight:700; color:var(--accent); width:28px; display:inline-block; }
+  .combo { font-family:ui-monospace,monospace; padding:3px 6px; background:#1f2b22; color:#8fe39c; border-radius:4px; margin:3px 0; cursor:pointer; }
+  #hud { position:absolute; left:14px; top:12px; font-size:13px; background:rgba(0,0,0,.55); color:#fff; padding:6px 10px; border-radius:6px; }
+  #punchlabel { position:absolute; left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-weight:800; color:var(--hl); text-shadow:0 2px 8px #000; }
+  #legend { position:absolute; right:12px; bottom:12px; background:rgba(0,0,0,.55); color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.6; }
+  .sw { display:inline-block; width:22px; height:4px; border-radius:2px; vertical-align:middle; margin-right:6px; }
+  .muted { color:var(--muted); font-size:12px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="scene"><div id="hud"></div><div id="punchlabel"></div><div id="legend"></div></div>
+  <div id="bar">
+    <div class="row">
+      <button id="play">▶ Play</button>
+      <button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button>
+      <button id="prev">◀ frame</button><button id="next">frame ▶</button>
+      <span style="flex:1"></span>
+      <select id="trailmode"><option value="punch">Trails: active punch</option><option value="arms">Trails: arms + head</option><option value="all">Trails: all joints</option><option value="feet">Trails: feet</option><option value="off">Trails: off</option></select>
+      <button id="skel">Joints</button>
+      <select id="cam"><option value="orbit">Camera: free</option><option value="side">Side</option><option value="front">Front</option><option value="back">Behind</option><option value="top">Top</option></select>
+    </div>
+    <div id="timeline"><input id="slider" type="range" min="0" value="0" step="0.001"></div>
+  </div>
+  <div id="side">
+    <h1>3D movement viewer</h1>
+    <div class="row"><select id="clip"></select></div>
+    <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
+    <h2>Environment</h2><div id="envname" class="muted">none</div>
+    <h2>Athlete</h2><div id="ath"></div>
+    <h2>Punches</h2><div id="evlist"></div>
+    <h2>Combinations</h2><div id="combos"></div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeSkinMaterial, placeLandmarks, setMarkers, setHead } from './skin.js';
+
+const NAMES = {jab:'JAB',cross:'CROSS',lead_hook:'LEAD HOOK',rear_hook:'REAR HOOK',lead_upper:'LEAD UPPERCUT',rear_upper:'REAR UPPERCUT'};
+const $ = s => document.querySelector(s);
+const host = $('#scene');
+const renderer = new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+renderer.setPixelRatio(devicePixelRatio); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+host.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111418);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100); camera.position.set(3, 1.6, 3.6);
+const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0, 1.0, 0); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa3ad, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2.5, 6, 3.5); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 4; Object.assign(sun.shadow.camera, {left:-4,right:4,top:4,bottom:-4}); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xdfe8ff, 0.7); fill.position.set(-3, 2, -2); scene.add(fill);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 64), new THREE.MeshStandardMaterial({ color:0x1c2128, roughness:.95 }));
+floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(12, 24, 0x2f3944, 0x232a32); grid.position.y = 0.001; scene.add(grid);
+function resize(){ const r = host.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width/r.height; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+
+// ---------- environment from the sport pack (generic primitives) ----------
+const envGroup = new THREE.Group(); scene.add(envGroup);
+async function loadEnvironment(sport){
+  envGroup.clear();
+  let spec; try { spec = window.__INLINE__?.scenes?.[sport] ?? await (await fetch(`../sport_packs/${sport}/scene.json`)).json(); } catch { return; }
+  if (!spec) return;
+  scene.background = new THREE.Color(spec.background || '#111418');
+  floor.material.color.set(spec.floor?.color || '#1c2128'); floor.position.y = -0.92; grid.visible = false;
+  for (const p of spec.primitives){
+    const mat = new THREE.MeshStandardMaterial({ color:p.color, roughness:.85 }); let m;
+    if (p.type==='box') m = new THREE.Mesh(new THREE.BoxGeometry(...p.size), mat);
+    else if (p.type==='cylinder') m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, p.height, 20), mat);
+    else if (p.type==='tube'){ const a = new THREE.Vector3(...p.from), b = new THREE.Vector3(...p.to);
+      m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, a.distanceTo(b), 10), mat);
+      m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), b.clone().sub(a).normalize()); }
+    if (!m) continue; if (p.pos) m.position.set(...p.pos);
+    m.castShadow = p.name==='corner_pad' || p.type!=='box'; m.receiveShadow = true; envGroup.add(m);
+  }
+  $('#envname').textContent = spec.name;
+}
+
+// ---------- joint trail colours: hue by kinematic chain; neighbouring joints get neighbouring hues ----------
+// arms: cool (fist 190° → elbow 205° → shoulder 220°) · head/neck violet · legs warm (hip 50° → knee 35° → ankle 22° → heel 12° → toe 4°)
+// left = lighter, right = darker
+const TRAIL = { fist:[190,'Fist'], elbow:[205,'Elbow'], acromion:[220,'Shoulder (acromion)'], nose:[285,'Head'], neck:[265,'Neck'],
+  hip:[50,'Hip'], knee:[35,'Knee'], ankle:[22,'Ankle'], heel:[12,'Heel'], big_toe:[4,'Toe'] };
+const trailColor = (key, side) => new THREE.Color().setHSL(TRAIL[key][0]/360, .85, side==='l' ? .62 : side==='r' ? .42 : .55);
+const TRAIL_SETS = {
+  arms: ['l_fist','r_fist','l_elbow','r_elbow','l_acromion','r_acromion','nose'],
+  all:  ['l_fist','r_fist','l_elbow','r_elbow','l_acromion','r_acromion','nose','neck','l_hip','r_hip','l_knee','r_knee','l_ankle','r_ankle','l_big_toe','r_big_toe','l_heel','r_heel'],
+  feet: ['l_ankle','r_ankle','l_heel','r_heel','l_big_toe','r_big_toe','l_knee','r_knee'] };
+const keyOf = n => n.replace(/^[lr]_/, ''), sideOf = n => /^[lr]_/.test(n) ? n[0] : 'c';
+function legend(mode){
+  const keys = mode==='punch' ? ['fist','elbow','acromion'] : [...new Set((TRAIL_SETS[mode]||[]).map(keyOf))];
+  $('#legend').style.display = mode==='off' ? 'none' : '';
+  $('#legend').innerHTML = keys.map(k => `<div><span class="sw" style="background:#${trailColor(k,'l').getHexString()}"></span><span class="sw" style="background:#${trailColor(k,'r').getHexString()}"></span>${TRAIL[k][1]}</div>`).join('') + '<div style="color:#bbb">light = left · dark = right</div>';
+}
+
+// ---------- people ----------
+let LANDMARKS = null;
+let data, people = [], t = 0, duration = 1, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
+const trailGroup = new THREE.Group(); scene.add(trailGroup);
+const jointGroup = new THREE.Group(); scene.add(jointGroup);
+function b64ToBuf(b64){ const s = atob(b64), u = new Uint8Array(s.length); for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u.buffer; }
+async function loadGLB(p){
+  const loader = new GLTFLoader();
+  if (p.glb_b64) return await new Promise((res, rej) => loader.parse(b64ToBuf(p.glb_b64), '', res, rej));
+  return await loader.loadAsync(p.glb_url);
+}
+
+// rest-pose joint centres from the skeleton's bind matrices (bone names from the data's `rig` map)
+function bindPositions(skinned){
+  const out = {}; const sk = skinned.skeleton;
+  sk.bones.forEach((b, i) => { out[b.name] = new THREE.Vector3().setFromMatrixPosition(sk.boneInverses[i].clone().invert()); });
+  return out;
+}
+function configureSkin(skinned, mat, rig){
+  const B = bindPositions(skinned); const g = n => B[rig[n]];
+  if (LANDMARKS) setMarkers(mat, placeLandmarks(skinned.geometry, B, LANDMARKS));   // strategic anatomical landmarks
+  const head = g('head'), eyeL = g('l_eye'), eyeR = g('r_eye'), earL = g('l_ear') , earR = g('r_ear');
+  if (head) setHead(mat, { center: head.clone().add(new THREE.Vector3(0, .07, .02)), radius: .14,
+    eyeY: eyeL && eyeR ? (eyeL.y + eyeR.y) / 2 - .006 : head.y + .09,
+    earL: earL || head.clone().add(new THREE.Vector3(.075, .07, 0)), earR: earR || head.clone().add(new THREE.Vector3(-.075, .07, 0)) });
+}
+
+class Person {
+  constructor(p, fps, kpNames){
+    this.p = p; this.fps = fps; this.K = Object.fromEntries(kpNames.map((n,i)=>[n,i])); this.n = p.kp3d.length;
+    this.t0 = p.frames[0] / fps; this.root = new THREE.Group(); scene.add(this.root); this.mixer = null;
+  }
+  async init(rig){
+    if (!(this.p.glb_b64 || this.p.glb_url)) return;
+    const g = await loadGLB(this.p);
+    const mat = makeSkinMaterial(this.p.role === 'athlete' ? {} : { color: 0xc7cdd4, lineColor: 0x9aa2ab });
+    g.scene.traverse(o => { if (o.isMesh){ o.material = mat; o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+      if (o.isSkinnedMesh && rig) configureSkin(o, mat, rig); } });
+    this.model = g.scene; this.root.add(g.scene);
+    if (this.p.align?.matrix){ this.model.matrixAutoUpdate = false; this.model.matrix.fromArray(this.p.align.matrix); }
+    if (g.animations.length){ this.mixer = new THREE.AnimationMixer(g.scene); const a = this.mixer.clipAction(g.animations[0]); a.play(); }
+    // gloves: centred between wrist and middle knuckle, oriented along the hand (computed in the wrist bone's frame)
+    const glove = new THREE.MeshStandardMaterial({ color:0xb3122a, roughness:.35 });
+    if (rig){ g.scene.updateMatrixWorld(true); const bones = {}; g.scene.traverse(o => { if (o.isBone) bones[o.name] = o; });
+      for (const s of ['l','r']){ const w = bones[rig[`${s}_wrist`]], k = bones[`${s}_middle1`]; if (!w || !k) continue;
+        const local = w.worldToLocal(k.getWorldPosition(new THREE.Vector3()));
+        const m = new THREE.Mesh(new THREE.SphereGeometry(.07, 28, 18), glove); m.scale.set(1.15, 1.0, 1.45);
+        m.position.copy(local.clone().multiplyScalar(1.05)); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), local.clone().normalize());
+        m.castShadow = true; w.add(m); } }
+  }
+  fidx(time){ return Math.max(0, Math.min(this.n - 1, (time - this.t0) * this.fps)); }
+  kp(name, f){
+    const i = this.K[name], a = Math.floor(f), b = Math.min(this.n - 1, a + 1), w = f - a;
+    const A = this.p.kp3d[a][i], B = this.p.kp3d[b][i];
+    return new THREE.Vector3(A[0] + (B[0]-A[0])*w, A[1] + (B[1]-A[1])*w, A[2] + (B[2]-A[2])*w);
+  }
+  update(time){
+    const f = this.fidx(time);
+    if (this.mixer) this.mixer.setTime(f / this.fps);          // glTF animation: three.js slerps joint rotations between keyframes
+    if (this.p.align?.t){ const a = Math.floor(f), b = Math.min(this.n-1, a+1), w = f - a, A = this.p.align.t[a], B = this.p.align.t[b];
+      this.root.position.set(A[0]+(B[0]-A[0])*w, A[1]+(B[1]-A[1])*w, A[2]+(B[2]-A[2])*w); }
+    return f;
+  }
+}
+
+function activeEvent(p, f){ return p.events.find(e => { const s = p.frames.indexOf(e.frame_start), en = p.frames.indexOf(e.frame_end); return f >= s && f <= en + .35*data.fps; }); }
+function drawTrails(person, f){
+  const p = person.p, fps = person.fps; let names = [], from = 0;
+  if (trailMode === 'punch'){ const ev = activeEvent(p, f); if (ev){ names = [ev.side+'_fist', ev.side+'_elbow', ev.side+'_acromion']; from = p.frames.indexOf(ev.frame_start); } }
+  else if (trailMode !== 'off'){ names = TRAIL_SETS[trailMode]; from = Math.max(0, f - 0.7*fps); }
+  for (const name of names){
+    if (!(name in person.K)) continue;
+    const pts = []; for (let k = from; k < f; k += 0.125) pts.push(person.kp(name, k)); pts.push(person.kp(name, f));
+    if (pts.length < 2) continue;
+    const sm = new THREE.CatmullRomCurve3(pts, false, 'centripetal').getPoints(Math.min(400, pts.length * 2));
+    const base = trailColor(keyOf(name), sideOf(name)), bg = scene.background.clone(), cols = [];
+    sm.forEach((_, i) => { const c = bg.clone().lerp(base, .2 + .8 * i / (sm.length-1)); cols.push(c.r, c.g, c.b); });
+    const geo = new THREE.BufferGeometry().setFromPoints(sm); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    trailGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors:true })));
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.016, 12, 8), new THREE.MeshBasicMaterial({ color: base })); head.position.copy(sm[sm.length-1]); trailGroup.add(head);
+  }
+}
+function drawJoints(person, f){
+  if (!showJoints && person.model) return;   // without a body model, always show the keypoint skeleton
+  for (const name of TRAIL_SETS.all){ if (!(name in person.K)) continue;
+    const s = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), new THREE.MeshBasicMaterial({ color: trailColor(keyOf(name), sideOf(name)), depthTest: !!person.model ? false : true }));
+    s.position.copy(person.kp(name, f)); s.renderOrder = 10; jointGroup.add(s); }
+}
+
+async function loadClip(name){
+  data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
+  for (const p of people) scene.remove(p.root);
+  people = data.people.map(p => new Person(p, data.fps, data.kp_names));
+  await Promise.all(people.map(p => p.init(data.rig)));
+  duration = Math.max(...people.map(p => p.t0 + (p.n - 1) / data.fps)); $('#slider').max = duration;
+  const a = data.people.find(p=>p.role==='athlete');
+  $('#ath').innerHTML = `<div>Stance: <b>${a.stance}</b></div><div class="muted">${data.backend} · body: ${a.glb_b64||a.glb_url ? 'MHR rig' : 'keypoints only'} · ${data.fps.toFixed(0)} fps video · ${a.kp3d.length} frames</div>`;
+  $('#evlist').innerHTML = a.events.map((e,i)=>`<div class="ev" data-t="${e.frame_start/data.fps}" data-i="${i}"><span><span class="tok">${e.token}</span>${NAMES[e.label]||'?'}</span><span class="muted">${e.target} · ${(e.confidence*100|0)}%</span></div>`).join('') || '<span class="muted">none detected</span>';
+  $('#combos').innerHTML = a.combos.map(c=>`<div class="combo" data-t="${c.t_start}">${c.tokens} <span class="muted">(${c.gaps_ms.join(', ')} ms)</span></div>`).join('') || '<span class="muted">none</span>';
+  const tl = $('#timeline'); tl.querySelectorAll('.mark').forEach(m=>m.remove());
+  data.people.forEach(p => p.events.forEach(e => { const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = (e.frame_peak/data.fps/duration*100)+'%'; m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
+  document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
+  const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);
+  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value);
+  seek(0);
+}
+
+function seek(time){
+  t = Math.max(0, Math.min(duration, time)); $('#slider').value = t;
+  trailGroup.clear(); jointGroup.clear(); let active = null;
+  for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
+  $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
+  document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
+  $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}×`;
+}
+
+// camera presets relative to the athlete's forward direction
+function setCam(mode){
+  if (mode === 'orbit' || !data) return;
+  const fwd = new THREE.Vector3(...(data.people.find(p=>p.role==='athlete').forward || [0,0,1])).setY(0).normalize();
+  const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), fwd).normalize(), tg = controls.target, d = 3.8;
+  const off = { side: side.clone().multiplyScalar(d), front: fwd.clone().multiplyScalar(d), back: fwd.clone().multiplyScalar(-d), top: new THREE.Vector3(0.01, 4.5, 0) }[mode];
+  camera.position.set(tg.x + off.x, mode==='top' ? tg.y + off.y : 1.35, tg.z + off.z);
+}
+
+$('#slider').oninput = e => { playing=false; $('#play').textContent='▶ Play'; seek(+e.target.value); };
+$('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('#prev').onclick = () => seek(t - 1/data.fps); $('#next').onclick = () => seek(t + 1/data.fps);
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(t); });
+$('#trailmode').onchange = e => { trailMode = e.target.value; legend(trailMode); seek(t); };
+$('#skel').onclick = e => { showJoints = !showJoints; e.target.classList.toggle('on', showJoints); seek(t); };
+$('#cam').onchange = e => setCam(e.target.value);
+addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
+
+const clock = new THREE.Clock();
+function loop(){
+  requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1);
+  if (playing && data){ let nt = t + dt * speed; if (nt > duration) nt = 0; seek(nt); }   // continuous time → interpolated pose every display frame
+  controls.update(); renderer.render(scene, camera);
+}
+const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (await fetch('data/index.json')).json();
+$('#clip').innerHTML = list.map(n=>`<option>${n}</option>`).join('');
+$('#clip').onchange = e => loadClip(e.target.value);
+const q = new URLSearchParams(location.search);
+resize(); loop(); legend(trailMode);
+LANDMARKS = window.__INLINE__?.landmarks ?? await fetch('../sport_packs/_body/landmarks.json').then(r => r.json()).catch(() => null);
+await loadEnvironment(q.get('sport') || 'boxing');
+await loadClip(q.get('clip') || list[0]);
+window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }; window.__trail = m => { $('#trailmode').value = m; trailMode = m; legend(m); seek(t); };
+window.__view = (p, tg) => { camera.position.set(...p); controls.target.set(...tg); controls.update(); };
+window.__landmarks = () => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh) out.push(...placeLandmarks(o.geometry, bindPositions(o), LANDMARKS).map(p => [p.name, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)])); }); return out; };
+window.__verts = (x, y, w) => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh){ const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++){ const vx = P.getX(i), vy = P.getY(i); if (Math.abs(vx-x) < w && Math.abs(vy-y) < w) out.push(+P.getZ(i).toFixed(3)); } } }); return out.sort((a,b)=>a-b); };
+window.__ready = true;
+</script>
+</body>
+</html>

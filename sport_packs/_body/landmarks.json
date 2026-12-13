@@ -1,0 +1,28 @@
+{
+  "about": "Anatomical landmarks (virtual markers) on the MHR body. Single source for the viewer (black dots) and the analysis (per-frame 3D points). Rest pose: MHR A-pose, facing +Z, Y up, body's left side at +X. Search point p = sum(bone_bind_position * mul) + add; the landmark is the first surface hit of a ray from p + dir*depth back along -dir. Entries with side 'lr' are defined for the left side and mirrored (x -> -x, l_ -> r_).",
+  "landmarks": [
+    {"name": "patella",        "side": "lr", "terms": [{"bone": "l_lowleg", "mul": [1, 1, 1]}], "dir": [0, 0, 1],  "why": "front of the knee: knee tracking over the toes, valgus"},
+    {"name": "knee_lat",       "side": "lr", "terms": [{"bone": "l_lowleg", "mul": [1, 1, 1]}], "dir": [1, 0, 0]},
+    {"name": "knee_med",       "side": "lr", "terms": [{"bone": "l_lowleg", "mul": [1, 1, 1]}], "dir": [-1, 0, 0], "depth_from_bone_x": -0.01},
+    {"name": "knee_back",      "side": "lr", "terms": [{"bone": "l_lowleg", "mul": [1, 1, 1]}], "dir": [0, 0, -1], "why": "popliteal fossa, visible from behind"},
+    {"name": "toe_tip",        "side": "lr", "terms": [{"bone": "l_ball", "mul": [1, 1, 1]}], "add": [0, -0.01, 0], "dir": [0, 0, 1], "why": "foot direction, pivots"},
+    {"name": "heel",           "side": "lr", "terms": [{"bone": "l_talocrural", "mul": [1, 1, 1]}], "add": [0, -0.045, 0], "dir": [0, 0, -1], "why": "heel lift / rear-heel pivot"},
+    {"name": "ankle_lat",      "side": "lr", "terms": [{"bone": "l_talocrural", "mul": [1, 1, 1]}], "dir": [1, 0, 0]},
+    {"name": "nipple",         "side": "lr", "terms": [{"bone": "l_uparm", "mul": [0.55, 1, 0]}], "add": [0, -0.17, 0], "dir": [0, 0, 1], "why": "chest rotation"},
+    {"name": "asis",           "side": "lr", "terms": [{"bone": "l_upleg", "mul": [1.15, 1, 0]}], "add": [0, 0.075, 0], "dir": [0, 0, 1], "why": "pelvis rotation (hip-shoulder separation)"},
+    {"name": "acromion",       "side": "lr", "terms": [{"bone": "l_uparm", "mul": [0.92, 1, 1]}], "dir": [0, 1, 0], "why": "shoulder elevation (shoulder up to protect the chin)"},
+    {"name": "shoulder_front", "side": "lr", "terms": [{"bone": "l_uparm", "mul": [0.95, 1, 1]}], "add": [0, -0.03, 0], "dir": [0, 0, 1]},
+    {"name": "shoulder_back",  "side": "lr", "terms": [{"bone": "l_uparm", "mul": [0.95, 1, 1]}], "add": [0, -0.03, 0], "dir": [0, 0, -1], "why": "shoulder seen from behind"},
+    {"name": "scapula",        "side": "lr", "terms": [{"bone": "l_uparm", "mul": [0.55, 1, 0]}], "add": [0, -0.12, 0], "dir": [0, 0, -1], "why": "shoulder blade: protraction / retraction"},
+    {"name": "olecranon",      "side": "lr", "terms": [{"bone": "l_lowarm", "mul": [1, 1, 1]}], "dir": [0, 0, -1], "why": "elbow tip"},
+    {"name": "c7",             "side": "c",  "terms": [{"bone": "c_neck", "mul": [0, 1, 1]}], "dir": [0, 0, -1]},
+    {"name": "sternum_notch",  "side": "c",  "terms": [{"bone": "l_uparm", "mul": [0, 1, 0]}], "add": [0, -0.02, 0], "dir": [0, 0, 1]},
+    {"name": "navel",          "side": "c",  "terms": [{"bone": "l_upleg", "mul": [0, 1, 0]}], "add": [0, 0.16, 0], "dir": [0, 0, 1]},
+    {"name": "sacrum",         "side": "c",  "terms": [{"bone": "l_upleg", "mul": [0, 1, 0]}], "add": [0, 0.06, 0], "dir": [0, 0, -1]},
+    {"name": "chin",           "side": "c",  "terms": [{"bone": "l_eye", "mul": [0, 1, 0]}], "add": [0, -0.115, 0], "dir": [0, 0, 1], "why": "chin tuck"},
+    {"name": "forehead",       "side": "c",  "terms": [{"bone": "l_eye", "mul": [0, 1, 0]}], "add": [0, 0.045, 0], "dir": [0, 0, 1]},
+    {"name": "temple",         "side": "lr", "terms": [{"bone": "l_eye", "mul": [0, 1, 1]}], "add": [0, 0.02, -0.03], "dir": [1, 0, 0], "mirror_bone": false},
+    {"name": "occiput",        "side": "c",  "terms": [{"bone": "l_eye", "mul": [0, 1, 0]}], "dir": [0, 0, -1]},
+    {"name": "vertex",         "side": "c",  "terms": [{"bone": "l_eye", "mul": [0, 1, 0]}, {"bone": "c_head", "mul": [0, 0, 1]}], "dir": [0, 1, 0]}
+  ]
+}

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Movement Analysis – 3D Viewer</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --text:#e6e8eb; --muted:#8a939e; --accent:#2ea6ff; --opp:#ff8a3d; --hl:#ffd23f; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,Segoe UI,sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns: 1fr 300px; grid-template-rows: 1fr auto; height:100%; }
+  #scene { grid-row:1; grid-column:1; position:relative; }
+  #side { grid-row:1 / span 2; grid-column:2; background:var(--panel); padding:14px; overflow:auto; border-left:1px solid #2a313a; }
+  #bar { grid-row:2; grid-column:1; background:var(--panel); padding:10px 14px; border-top:1px solid #2a313a; }
+  h1 { font-size:15px; margin:0 0 10px; } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 6px; }
+  select,button { background:#262d36; color:var(--text); border:1px solid #38414c; border-radius:6px; padding:5px 9px; font:inherit; cursor:pointer; }
+  button.on { background:var(--accent); border-color:var(--accent); color:#001; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  #timeline { position:relative; height:34px; margin-top:8px; }
+  #slider { width:100%; margin:0; position:absolute; top:16px; }
+  .mark { position:absolute; top:0; transform:translateX(-50%); font-size:11px; font-weight:700; padding:1px 4px; border-radius:4px; background:#2a3440; cursor:pointer; white-space:nowrap; }
+  .mark.opp { top:auto; bottom:-2px; background:#3a2a20; color:var(--opp); }
+  .ev { display:flex; justify-content:space-between; padding:4px 6px; border-radius:5px; cursor:pointer; }
+  .ev:hover { background:#262d36; } .ev.active { background:#3a3520; color:var(--hl); }
+  .tok { font-weight:700; color:var(--accent); width:28px; display:inline-block; }
+  .combo { font-family:ui-monospace,monospace; padding:3px 6px; background:#1f2b22; color:#8fe39c; border-radius:4px; margin:3px 0; cursor:pointer; }
+  #hud { position:absolute; left:14px; top:12px; font-size:13px; background:rgba(0,0,0,.45); padding:6px 10px; border-radius:6px; }
+  #punchlabel { position:absolute; left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-weight:800; color:var(--hl); text-shadow:0 2px 8px #000; }
+  .muted { color:var(--muted); font-size:12px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="scene"><div id="hud"></div><div id="punchlabel"></div></div>
+  <div id="bar">
+    <div class="row">
+      <button id="play">▶ Play</button>
+      <button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button>
+      <button id="prev">◀ frame</button><button id="next">frame ▶</button>
+      <span style="flex:1"></span>
+      <button id="trails" class="on">Fist trails</button>
+      <button id="ghost">Ghost (start pose)</button>
+      <button id="cam">Camera: orbit</button>
+    </div>
+    <div id="timeline"><input id="slider" type="range" min="0" value="0" step="1"></div>
+  </div>
+  <div id="side">
+    <h1>3D movement viewer</h1>
+    <div class="row"><select id="clip"></select></div>
+    <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Click a punch or combo to jump to it.</p>
+    <h2>Environment</h2><div id="envname" class="muted">none</div>
+    <h2>Athlete</h2><div id="ath"></div>
+    <h2>Punches</h2><div id="evlist"></div>
+    <h2>Combinations</h2><div id="combos"></div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const NAMES = {jab:'JAB',cross:'CROSS',lead_hook:'LEAD HOOK',rear_hook:'REAR HOOK',lead_upper:'LEAD UPPERCUT',rear_upper:'REAR UPPERCUT'};
+const $ = s => document.querySelector(s);
+const host = $('#scene');
+const renderer = new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+renderer.setPixelRatio(devicePixelRatio); renderer.shadowMap.enabled = true;
+host.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111418); scene.fog = new THREE.Fog(0x111418, 8, 22);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 100); camera.position.set(2.6, 1.7, 3.4);
+const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0, 1.0, 0); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x20242a, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(3, 6, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, {left:-4,right:4,top:4,bottom:-4}); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color:0x1c2128, roughness:.95 }));
+floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(12, 24, 0x2f3944, 0x232a32); grid.position.y = 0.001; scene.add(grid);
+
+function resize(){ const r = host.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width/r.height; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+
+// ---------- environment (generic primitives from a sport pack's scene.json) ----------
+const envGroup = new THREE.Group(); scene.add(envGroup);
+async function loadEnvironment(sport){
+  envGroup.clear();
+  let spec; try { spec = window.__INLINE__?.scenes?.[sport] ?? await (await fetch(`../sport_packs/${sport}/scene.json`)).json(); } catch { return; }
+  if (!spec) return;
+  scene.background = new THREE.Color(spec.background || '#111418'); scene.fog = new THREE.Fog(scene.background, 10, 30);
+  floor.material.color.set(spec.floor?.color || '#1c2128'); floor.position.y = -0.92; grid.visible = false;
+  for (const p of spec.primitives){
+    const mat = new THREE.MeshStandardMaterial({ color:p.color, roughness:.8 }); let m;
+    if (p.type==='box') m = new THREE.Mesh(new THREE.BoxGeometry(...p.size), mat);
+    else if (p.type==='cylinder') m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, p.height, 20), mat);
+    else if (p.type==='tube'){ const a = new THREE.Vector3(...p.from), b = new THREE.Vector3(...p.to);
+      m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, a.distanceTo(b), 10), mat);
+      m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), b.clone().sub(a).normalize()); }
+    if (!m) continue; if (p.pos) m.position.set(...p.pos);
+    m.castShadow = p.type!=='box' || p.name==='corner_pad'; m.receiveShadow = true; envGroup.add(m);
+  }
+  $('#envname').textContent = spec.name;
+}
+
+// ---------- mannequin ----------
+const RADIUS = { torso:.13, upper:.052, fore:.045, thigh:.075, shin:.055, foot:.035, neck:.04 };
+function boneRadius(a,b){
+  const k = a+'-'+b;
+  if (/shoulder-.*elbow/.test(k)) return RADIUS.upper; if (/elbow-.*wrist/.test(k)) return RADIUS.fore;
+  if (/hip-.*knee/.test(k)) return RADIUS.thigh; if (/knee-.*ankle/.test(k)) return RADIUS.shin;
+  if (/ankle|heel|toe/.test(k)) return RADIUS.foot; if (/shoulder-.*hip/.test(k)) return .07;
+  if (/l_hip-r_hip/.test(k)) return .085; if (/l_shoulder-r_shoulder/.test(k)) return .06;
+  return 0;
+}
+class Dummy {
+  constructor(data, color, opacity=1){
+    this.d = data; this.J = Object.fromEntries(data.joints.map((n,i)=>[n,i])); this.group = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color, roughness:.45, metalness:.05, transparent: opacity<1, opacity });
+    const skin = new THREE.MeshStandardMaterial({ color:0xd9c2a8, roughness:.6, transparent: opacity<1, opacity });
+    this.glove = new THREE.MeshStandardMaterial({ color:0xc8102e, roughness:.35, transparent: opacity<1, opacity });
+    this.limbs = [];
+    for (const [a,b] of data.bones){
+      const r = boneRadius(a,b); if (!r) continue;
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, 1, 6, 12), /elbow|knee|ankle|heel|toe/.test(a+b) && !/shoulder/.test(a+b) ? mat : mat);
+      m.castShadow = true; this.group.add(m); this.limbs.push([this.J[a], this.J[b], m, r]);
+    }
+    this.chest = new THREE.Mesh(new THREE.CapsuleGeometry(.15, .22, 8, 16), mat); this.chest.castShadow = true; this.group.add(this.chest);
+    this.head = new THREE.Mesh(new THREE.SphereGeometry(.105, 24, 16), skin); this.head.castShadow = true; this.group.add(this.head);
+    this.neck = new THREE.Mesh(new THREE.CapsuleGeometry(.045, .08, 4, 8), skin); this.group.add(this.neck);
+    this.gloves = ['l_fist','r_fist'].map(n => { const g = new THREE.Mesh(new THREE.SphereGeometry(.075, 20, 14), this.glove); g.scale.set(1,.9,1.15); g.castShadow = true; this.group.add(g); return [this.J[n], this.J[n.replace('fist','wrist')], g]; });
+    this.joints = ['l_elbow','r_elbow','l_knee','r_knee','l_shoulder','r_shoulder'].map(n => { const s = new THREE.Mesh(new THREE.SphereGeometry(n.includes('knee')?.06:.055, 12, 10), mat); this.group.add(s); return [this.J[n], s]; });
+  }
+  pose(f){
+    const P = this.d.xyz[f].map(p => new THREE.Vector3(...p));
+    const up = new THREE.Vector3(0,1,0);
+    for (const [a,b,m] of this.limbs){
+      const A=P[a], B=P[b], dir = B.clone().sub(A), len = dir.length();
+      m.position.copy(A).add(B).multiplyScalar(.5); m.scale.set(1, Math.max(len,1e-3), 1);
+      m.quaternion.setFromUnitVectors(up, dir.normalize());
+    }
+    const J = this.J, mid = (x,y)=>P[J[x]].clone().add(P[J[y]]).multiplyScalar(.5);
+    const sh = mid('l_shoulder','r_shoulder'), hp = mid('l_hip','r_hip');
+    const c = sh.clone().lerp(hp, .45); this.chest.position.copy(c);
+    const ax = sh.clone().sub(hp).normalize(); this.chest.quaternion.setFromUnitVectors(up, ax);
+    const across = P[J.r_shoulder].clone().sub(P[J.l_shoulder]); const w = Math.min(1.6, Math.max(.8, across.length()/.3));
+    this.chest.scale.set(w, Math.max(.6, sh.distanceTo(hp)/.45), .75);
+    const yaw = Math.atan2(-across.z, across.x); this.chest.rotateOnWorldAxis(ax, 0); this.chest.rotation.y = yaw;
+    this.chest.quaternion.multiplyQuaternions(new THREE.Quaternion().setFromUnitVectors(up, ax), new THREE.Quaternion().setFromAxisAngle(up, yaw));
+    const ears = mid('l_ear','r_ear'); const head = ears.clone().lerp(P[J.nose], .25); head.y += .02; this.head.position.copy(head);
+    this.neck.position.copy(sh.clone().lerp(head, .45)); this.neck.quaternion.setFromUnitVectors(up, head.clone().sub(sh).normalize());
+    for (const [fi, wi, g] of this.gloves){ g.position.copy(P[wi].clone().lerp(P[fi], .9)); g.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), P[fi].clone().sub(P[wi]).normalize()); }
+    for (const [j, s] of this.joints) s.position.copy(P[j]);
+  }
+}
+
+// ---------- state ----------
+let data, people = [], ghosts = [], frame = 0, nFrames = 0, playing = false, speed = 1, acc = 0, showTrails = true, showGhost = false;
+const trailGroup = new THREE.Group(); scene.add(trailGroup);
+
+async function loadClip(name){
+  data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
+  for (const p of [...people, ...ghosts]) scene.remove(p.group);
+  people = data.people.map((p,i) => { const d = new Dummy({...p, joints:data.joints, bones:data.bones}, p.role==='athlete'?0x2ea6ff:0xff8a3d); scene.add(d.group); return d; });
+  ghosts = data.people.filter(p=>p.role==='athlete').map(p => { const d = new Dummy({...p, joints:data.joints, bones:data.bones}, 0x9fb3c8, .18); d.group.visible = showGhost; scene.add(d.group); d.pose(0); return d; });
+  nFrames = Math.min(...data.people.map(p=>p.xyz.length)); $('#slider').max = nFrames-1;
+  const a = data.people.find(p=>p.role==='athlete');
+  $('#ath').innerHTML = `<div>Stance: <b>${a.stance}</b></div><div class="muted">${data.people.length>1?'Opponent tracked (orange)':''} · ${data.fps.toFixed(0)} fps · ${nFrames} frames</div>`;
+  const f0 = a.frames[0], idx = fr => a.frames.indexOf(fr);
+  $('#evlist').innerHTML = a.events.map((e,i)=>`<div class="ev" data-f="${idx(e.frame_start)}" data-i="${i}"><span><span class="tok">${e.token}</span>${NAMES[e.label]||'?'}</span><span class="muted">${e.target} · ${(e.confidence*100|0)}%</span></div>`).join('') || '<span class="muted">none detected</span>';
+  $('#combos').innerHTML = a.combos.map(c=>`<div class="combo" data-f="${Math.max(0,Math.round(c.t_start*data.fps)-f0)}">${c.tokens} <span class="muted">(${c.gaps_ms.join(', ')} ms)</span></div>`).join('') || '<span class="muted">none</span>';
+  const tl = $('#timeline'); tl.querySelectorAll('.mark').forEach(m=>m.remove());
+  data.people.forEach(p => p.events.forEach(e => { const fi = p.frames.indexOf(e.frame_peak); if (fi<0) return; const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = (fi/(nFrames-1)*100)+'%'; m.onclick = ()=>seek(fi); tl.appendChild(m); }));
+  document.querySelectorAll('[data-f]').forEach(el => el.onclick = () => seek(+el.dataset.f));
+  const r = a.xyz[0][data.joints.indexOf('l_hip')]; controls.target.set(r[0], 1.0, r[2]);
+  seek(0);
+}
+
+function trail(p, d, f){
+  for (const e of p.events){
+    const s = p.frames.indexOf(e.frame_start), en = p.frames.indexOf(e.frame_end);
+    if (s<0 || f < s || f > en + Math.round(.4*data.fps)) continue;
+    const j = data.joints.indexOf(e.side+'_fist'); const pts = [];
+    for (let k=s; k<=Math.min(f,en); k++) pts.push(new THREE.Vector3(...p.xyz[k][j]));
+    if (pts.length > 1){ const g = new THREE.BufferGeometry().setFromPoints(pts); trailGroup.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color:0xffd23f })));
+      for (const q of pts){ const dot = new THREE.Mesh(new THREE.SphereGeometry(.012,8,6), new THREE.MeshBasicMaterial({color:0xffd23f})); dot.position.copy(q); trailGroup.add(dot); } }
+    return e;
+  }
+}
+function seek(f){
+  frame = Math.max(0, Math.min(nFrames-1, f|0)); $('#slider').value = frame;
+  people.forEach(d => d.pose(frame));
+  trailGroup.clear(); let active = null;
+  data.people.forEach((p,i) => { const e = showTrails ? trail(p, people[i], frame) : null; if (p.role==='athlete' && e) active = e; });
+  if (!active){ const a = data.people.find(p=>p.role==='athlete'); active = a.events.find(e => { const s=a.frames.indexOf(e.frame_start), en=a.frames.indexOf(e.frame_end); return frame>=s && frame<=en+Math.round(.4*data.fps); }); }
+  $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
+  document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
+  $('#hud').textContent = `t = ${(frame/data.fps).toFixed(2)} s · frame ${frame}/${nFrames-1} · ${speed}×`;
+}
+
+// ---------- UI ----------
+$('#slider').oninput = e => { playing=false; $('#play').textContent='▶ Play'; seek(+e.target.value); };
+$('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('#prev').onclick = () => seek(frame-1); $('#next').onclick = () => seek(frame+1);
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(frame); });
+$('#trails').onclick = e => { showTrails = !showTrails; e.target.classList.toggle('on', showTrails); seek(frame); };
+$('#ghost').onclick = e => { showGhost = !showGhost; e.target.classList.toggle('on', showGhost); ghosts.forEach(g=>g.group.visible=showGhost); };
+const views = [['orbit',null],['side',[3.6,1.3,0]],['front',[0,1.4,3.8]],['top',[0,5.5,.01]]]; let vi = 0;
+$('#cam').onclick = e => { vi = (vi+1)%views.length; const [n,p] = views[vi]; e.target.textContent = 'Camera: '+n; if (p){ const t = controls.target; camera.position.set(t.x+p[0], p[1], t.z+p[2]); } };
+addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') seek(frame+1); if (e.key==='ArrowLeft') seek(frame-1); });
+
+const clock = new THREE.Clock();
+function loop(){
+  requestAnimationFrame(loop); const dt = clock.getDelta();
+  if (playing && data){ acc += dt*data.fps*speed; if (acc >= 1){ const n = Math.floor(acc); acc -= n; seek((frame+n) % nFrames); } }
+  controls.update(); renderer.render(scene, camera);
+}
+const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (await fetch('data/index.json')).json();
+$('#clip').innerHTML = list.map(n=>`<option>${n}</option>`).join('');
+$('#clip').onchange = e => loadClip(e.target.value);
+const q = new URLSearchParams(location.search);
+const start = q.get('clip') || list[0];
+$('#clip').value = start;
+resize(); loop(); await loadEnvironment(q.get('sport') || 'boxing'); await loadClip(start);
+if (q.has('f')) seek(+q.get('f'));
+if (q.has('view')) { const v = views.findIndex(x=>x[0]===q.get('view')); if (v>0){ vi=v-1; $('#cam').click(); } }
+window.__seek = seek;
+</script>
+</body>
+</html>

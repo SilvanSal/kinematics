@@ -1,0 +1,12 @@
+# CPU torch for now; swap to CUDA build for SAM 3D Body / GVHMR later
+torch
+torchvision
+ultralytics
+mediapipe
+opencv-python
+numpy
+scipy
+pandas
+pyyaml
+imageio-ffmpeg
+lap

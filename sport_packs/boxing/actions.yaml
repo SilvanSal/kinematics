@@ -1,0 +1,69 @@
+# Atomic boxing actions and how they are recognised deterministically.
+# Classification uses body-relative descriptors computed in ma/classify.py:
+#   hand            lead | rear            (from stance; southpaws are mirrored to orthodox)
+#   fwd             share of fist path pointing forward  (torso frame, 0..1)
+#   lat             share of fist path pointing sideways / across the body (0..1)
+#   up              share of fist path pointing upward (0..1)
+#   elbow_peak_deg  elbow angle at max extension (180 = straight); max(3D, confident 2D)
+#   reach           max fist distance from the shoulder, in arm lengths
+#   target          head | body  (fist height at peak vs. own shoulder/hip, or vs. opponent if tracked)
+#
+# Rules are a starting point. Once events are labelled, a k-NN on the same descriptors
+# takes over and the rules stay as a sanity check. Claude names new clusters (e.g. overhand).
+
+token_system: "Standard boxing numbers. Odd = lead hand, even = rear hand. b suffix = to the body."
+
+actions:
+  jab:        {token: "1", hand: lead, family: straight}
+  cross:      {token: "2", hand: rear, family: straight}
+  lead_hook:  {token: "3", hand: lead, family: hook}
+  rear_hook:  {token: "4", hand: rear, family: hook}
+  lead_upper: {token: "5", hand: lead, family: uppercut}
+  rear_upper: {token: "6", hand: rear, family: uppercut}
+
+families:
+  straight:
+    rule: "elbow_peak_deg >= 150"
+    description: "Fist travels forward along the line shoulder→target, elbow extends almost fully."
+  hook:
+    rule: "lat >= 0.40 and elbow_peak_deg < 150"
+    description: "Fist travels on a horizontal arc across the body, elbow stays bent (~70–120°)."
+  uppercut:
+    rule: "up >= 0.45 and elbow_peak_deg < 150"
+    description: "Fist travels upward, elbow bent, driven from legs/hips."
+
+segmentation:
+  signal: "fist speed relative to the same-side shoulder, in arm lengths per second"
+  onset_threshold: 0.35        # fraction of the event's peak speed
+  min_peak_speed: 2.0          # arm lengths / s  (filters guard adjustments)
+  min_extension_gain: 0.20     # reach increase in arm lengths during the event
+  min_gap_ms: 120              # two peaks closer than this = one event
+
+combinations:
+  max_gap_ms: 600              # longer pause between punches = new combination
+  min_length: 2
+
+# ---------------------------------------------------------------------------------------------
+# FOOTWORK & STANCE (draft taxonomy; the research step fills sources, refines signatures and
+# validates them on reference clips). Signals come from heels, toes, ankles in the body frame
+# (forward = toward opponent / punch direction), so they don't depend on camera position.
+# ---------------------------------------------------------------------------------------------
+footwork:
+  stance:
+    signal: "lead foot = foot further forward along the forward axis; stance width = heel distance / leg length"
+    states: [orthodox, southpaw, square]
+  actions:
+    step_forward:   {token: "F",  signature: "lead foot moves forward > 0.15 leg, then rear foot follows; stance kept"}
+    step_back:      {token: "B",  signature: "rear foot moves back first, lead follows; stance kept"}
+    step_lateral:   {token: "L/R", signature: "foot on the side of travel moves first, sideways > 0.15 leg"}
+    pivot:          {token: "P",  signature: "lead-foot ball stays (< 3 cm), rear foot + torso rotate > 30 deg around it"}
+    stance_switch:  {token: "SW", signature: "lead/rear foot order along forward axis flips and stays flipped > 0.3 s"}
+    pendulum:       {token: "PD", signature: "both feet shift back then forward (or reverse) within ~0.4 s, stance kept"}
+    l_step:         {token: "LS", signature: "lateral step immediately followed by pivot / angle change"}
+    shuffle:        {token: "SH", signature: "rapid alternating foot switches in place (>= 3 switches/s), e.g. Ali shuffle"}
+    bounce:         {token: "BO", signature: "rhythmic heel lift (both heels up) at 1.5-3 Hz without travel"}
+  defense_head:      # head movement, same pattern idea (head relative to hips/feet)
+    slip:  {token: "S",  signature: "head moves laterally > 0.12 m off the centre line and returns, torso side-bends"}
+    roll:  {token: "RL", signature: "head travels a U path under an imaginary punch line (down-across-up)"}
+    pull:  {token: "PB", signature: "head moves backward over the rear foot, feet stay"}
+  status: draft

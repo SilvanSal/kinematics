@@ -1,0 +1,123 @@
+# HANDOFF: state of the project and what to do next
+
+*Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13.*
+
+## 1. Read first
+- [RESEARCH.md](RESEARCH.md): concept, decisions (3D from one phone, DB from pro videos, 3 analysis modes, intention layer, storage, opponent analysis)
+- [docs/UI_DESIGN.md](docs/UI_DESIGN.md): local web app, user journey, menus
+- [sport_packs/_recipe/SETUP_PIPELINE.md](sport_packs/_recipe/SETUP_PIPELINE.md): how a new sport gets set up (research first)
+- [README.md](README.md): how to run the CLI
+
+## 2. Environment (Windows, RTX 2000 Ada 8 GB)
+| Env | Python | Purpose |
+|---|---|---|
+| `.venv` | 3.11 (MS Store) | pipeline: ultralytics, mediapipe, opencv, scipy; **CUDA torch 2.14.1+cu130** (being installed) ; SAM 3D Body deps |
+| `.venv-mhr` | 3.12 (via `uv`) | MHR + pymomentum-core for the glTF export (`third_party/MHR/tools/mhr_export/export_gltf.py`) |
+| `viewer/node_modules` | node 24 | three@0.170 + esbuild (bundles the offline standalone viewer) |
+
+`third_party/` (git clones, ignored): `sam-3d-body`, `MHR`.
+Models in `models/` (ignored): `yolo11m-pose.pt`, `pose_landmarker_heavy.task`.
+
+**Blocked on Meta's review:** the user requested access to SAM 3D Body on 2026-12-13 (license accepted, "in review").
+Once approved, the user runs `hf auth login` (below). Original note: SAM 3D Body weights are gated. Request access at
+huggingface.co/facebook/sam-3d-body-dinov3 and run `.venv\Scripts\hf.exe auth login`. Check with:
+`.venv\Scripts\python -c "from huggingface_hub import snapshot_download as s; print(s('facebook/sam-3d-body-dinov3'))"`
+
+**Permission note:** starting a local web server (preview_start / http.server) was refused by the permission
+classifier. Use the standalone export (`python -m ma.export_viewer <clip>` → `out/<clip>/viewer.html`) and open it
+with file:// in the browser pane. The pane has no network: everything must be inlined (three.js is bundled by esbuild).
+
+## 3. What works (v0.1)
+- `python -m ma.cli videos/<clip>.mp4 [--athlete N --opponent M --time-base realtime --stance orthodox]`
+  shot cuts → YOLO11-pose + ByteTrack → person-selection image → full-body segment detection → 3D (MediaPipe placeholder)
+  → punch detection (2D-timed) → classification (rules in `sport_packs/boxing/actions.yaml`) → combos → overlay video,
+  keyframes, SQLite (`data/movement.db`), viewer JSON. Caches tracking/3D in `out/<clip>/cache_*.pkl`.
+- Test clips (Pexels, free license) in `videos/`: `pexels_7187515` (full body, side view, jabs: best test),
+  `pexels_6296168` (full body, guard only → 0 punches, correct), `pexels_4438080` + `pexels_6296697` (close-ups, partial body).
+
+## 4. Current task: realistic body + better 3D  (user feedback: capsule dummy was "garbage")
+Goal: SAM 3D Body → MHR rigged mesh → three.js SkinnedMesh with interpolated playback.
+
+Done:
+- [x] `ma/pose3d_sam.py`: SAM 3D Body with our YOLO boxes (no detectron2), per frame `mhr_params (204)`, shape (median),
+      `kp3d` MHR70 (incl. acromion, heels, toes), cam_t, joints; gravity alignment via floor-plane fit.
+- [x] `ma/cli.py --backend sam3d` (untested: needs weights + CUDA torch); `ma/viewer_data.py` writes viewer JSON v2
+      (`kp_names`, `kp3d`, `glb_b64`, `align`, `forward`, `rig` = RIG_MAP viewer-name → MHR joint).
+- [x] `.venv-mhr` (py3.12, pymomentum-core 0.1.115, MHR editable from third_party) works. MHR assets in `models/mhr/assets`
+      (lod0–6 fbx, compact_v6_1.model, mhr_model.pt).
+- [x] `tools/mhr_glb.py` (run with .venv-mhr): params → animated glb, identity baked; writes `.rig.json` (127 joints:
+      body_world, root, l_upleg, l_lowleg, l_foot, l_talocrural, l_subtalar, l_transversetarsal, l_ball, c_spine0-3,
+      l_clavicle, l_uparm, l_lowarm, l_wrist, fingers, c_neck, c_head, c_jaw, l_eye, … plus *_twist*_proc bones).
+- [x] `tools/glb_strip.py`: removes the 117 morph targets + COLOR_0 → LOD1 28 MB → 1.4 MB, LOD3 → 0.41 MB.
+      **TODO: call it inside `viewer_data.export_glb` after mhr_glb.py.**
+- [x] Viewer v2 (`viewer/index.html` + `viewer/skin.js`): GLTFLoader body, time-based interpolated playback,
+      chain-coloured trails (arms cool / head violet / legs warm, left light / right dark), camera presets relative to
+      the athlete's forward direction, gloves at the knuckles (wrist-bone frame), `window.__view/__seek/__trail` hooks.
+- [x] Skin shader: light grey elastic suit with rest-space grid lines, black joint dots (front/back/both sides for
+      knees, elbows, shoulders, hips, ankles, wrists), head guides (midline, eye line, ear circles). Verified on the
+      rest-pose preview (`screens/5_mhr_body_skin_preview.html`). Old capsule viewer kept as `viewer/index_v1_capsules.html`.
+- [x] Markers = **strategic anatomical landmarks** (user: "front of the knee is crucial, nipples, toe tips"), placed by
+      ray-casting onto the rest surface (`viewer/skin.js → landmarkSpecs/placeLandmarks`), mocap-style (cf. Plug-in Gait):
+      patella + medial/lateral knee, toe tip, heel, lateral malleolus, nipples, ASIS, acromion, olecranon, C7,
+      sternum notch, navel, sacrum, chin. Debug hooks: `window.__landmarks()`, `window.__verts(x,y,w)`.
+- [x] Landmarks extended (user): back of shoulders (posterior deltoid), shoulder front, scapula (lower blade),
+      back of knees, head front/sides/back/top (forehead, temples, occiput, vertex) → **38 landmarks**.
+- [x] **Single source of truth** `sport_packs/_body/landmarks.json` (viewer + analysis). `ma/landmarks.py` ray-casts
+      them onto the LOD1 rest mesh → `models/mhr/landmarks_lod1.json` (vertex indices, committed).
+- [x] **Virtual markers in the analysis**: `pose3d_sam.run` stores `markers` (N, 38, 3) = `pred_vertices[idx]` per frame
+      (same transforms as kp3d). SAM fits the whole MHR body, so the dots exist in the analysis too, also from behind
+      (inferred when facing away: add a visibility flag per marker from the camera direction, TODO).
+- [x] `ma/body_metrics.py`: shoulder elevation + protraction per side, scapular spread, chin tuck (chin above
+      shoulders, chin-sternum), chest/pelvis yaw + separation, clavicle joint angles from MHR params
+      (`models/mhr/param_names.json`: r_clavicle_rx/ry/rz = 30–32, l = 40–42). Not yet wired into events/DB/UI.
+- [x] Git initialised (videos, models, envs, third_party, out, viewer/data ignored).
+
+Open:
+- [ ] CUDA torch in `.venv` (`pip install "torch==2.14.1+cu130" torchvision --index-url https://download.pytorch.org/whl/cu130`;
+      was downloading at ~0.3–0.5 MB/s), then SAM 3D Body deps (no detectron2):
+      `pip install pytorch-lightning yacs einops timm roma omegaconf hydra-core braceexpand trimesh "huggingface_hub[cli]"`
+- [ ] User: Hugging Face access + `hf auth login` (see §2). Then first run:
+      `python -m ma.cli videos/pexels_7187515.mp4 --backend sam3d --time-base realtime` → check glb vs kp3d alignment:
+      the glb's root motion comes from mhr_params (root_tx..rz in MHR space, probably cm + camera-oriented); kp3d is
+      camera→Y-up→floor-rotated. Compute `align.matrix` = floor_rot · diag(1,-1,-1) · unit scale, and per-frame `align.t`
+      from cam_t so mesh and keypoints coincide. Verify by overlaying kp dots ("Joints" button) on the mesh.
+- [ ] **Root motion / no sliding (user request):** the boxer must travel through the ring like in the video.
+      1) use SAM's per-frame cam_t (static camera) for global translation; 2) **foot locking**: detect foot contacts
+      (heel/toe low + slow), pin planted feet and solve root translation from them (removes skating, gives exact step
+      lengths); 3) moving/handheld camera: estimate camera motion from the background (feature tracking / homography)
+      or switch to a world-grounded video model (GVHMR-style) later.
+- [ ] Head guide eye line: uses l_eye/r_eye bind positions − 6 mm; verify on a few bodies.
+- [ ] Live-clip glb size: animation of 127 joints × N frames. If >2 MB the in-app browser pane can't open the file;
+      the user opens `out/<clip>/viewer.html` in Chrome directly, or allow a local server.
+
+## 4b. Accuracy plan for SAM (user asked: "can we enhance it to our needs?")  — no retraining needed
+1. Per-clip test-time optimisation of MHR params (SMPLify-style): fixed shape/bone lengths across the clip, temporal
+   smoothness, joint limits, foot-contact constraints, 2D reprojection to sharp keypoints (YOLO / whole-body detector).
+2. Personal calibration (user's measured height/limbs → fixed identity + scales).
+3. SAM 3D Body keypoint prompts from a dedicated foot/hand 2D detector.
+4. High-fps capture for punches.
+
+## 5. Other open requests from the user
+0. **Do LAST (user's explicit order, after everything else works):** (a) the default/preview body is "way too fat and
+   unsporty" → use an athletic identity (e.g. SAM 3D Body's shape estimate of an athletic boxer clip, or tune the 45
+   identity coeffs; real clips already use the athlete's own estimated shape); (b) **realistic boxing gloves** instead
+   of ellipsoids (modelled glove mesh: cuff, thumb, padded fist; attached to the wrist bone, oriented to the knuckles).
+1. **Footwork & stance library** (draft taxonomy in `sport_packs/boxing/actions.yaml` → `footwork:`): stance
+   (orthodox/southpaw/switch), steps F/B/L/R, pivot, pendulum, L-step, shuffle (Ali), bounce; head movement slip/roll/pull.
+   Needs: research step (instructor sources) → signatures on heels/toes/ankles in body frame → detector like punches.
+   Depends on good feet tracking (MHR70 heels/toes) and root motion (§4).
+2. Labelled test set of the user's own full-body clips → measure recognition accuracy.
+3. Acceleration via minimum-jerk fit is implemented (`events._minjerk_fit`); validate on 240 fps footage (downsample test).
+4. UI v0.1 (FastAPI + React) per `docs/UI_DESIGN.md`: needs permission to run a local server.
+5. Re-base `ma/events.py` checks on MHR70 keypoints once SAM 3D Body runs (detector already takes a per-skeleton
+   name→index map `sk["J"]`; MHR70 names in `ma/pose3d_sam.KP_NAMES`, fists = middle-finger first joints).
+
+## 6. Decisions already made (don't re-ask)
+- One iPhone, monocular 3D; no LiDAR; no second phone.
+- Reference DB built from pro videos: store links + derived data only, never the videos.
+- Claude decides parameters through research and writes metric code; numbers always come from code.
+- Three analysis modes: Profile / Signature (vs. pros and style cluster) / Weakness (evidence-based).
+- Instructor material first for intentions/cues (tagged fundamental vs. style), science second.
+- Opponent tracked too (movement only) for action→reaction patterns.
+- Time base (real-time vs slow-mo) labelled by user/Claude, not computed.
+- 3D model: SAM 3D Body + MHR (user's choice).

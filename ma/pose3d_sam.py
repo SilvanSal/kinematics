@@ -1,0 +1,124 @@
+"""3D backend: SAM 3D Body (Meta) -> MHR body model per frame.
+
+Per tracked person and frame it stores:
+  mhr_params (204)   MHR model parameters (joint angles + scales) -> drives the rigged mesh in the viewer
+  shape (45)         identity (body shape); the clip median is used so the body doesn't change over time
+  kp3d (70,3)        MHR70 keypoints incl. acromion, heels, toes  (metres, Y up, gravity-aligned)
+  cam_t (3)          translation in camera space (for placing the person / two fighters in one scene)
+Checkpoints are gated on Hugging Face: request access to facebook/sam-3d-body-dinov3 and run `hf auth login`.
+"""
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+from scipy.signal import savgol_filter
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "third_party" / "sam-3d-body"))
+
+KP_NAMES = ["nose", "l_eye", "r_eye", "l_ear", "r_ear", "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_hip",
+            "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle", "l_big_toe", "l_small_toe", "l_heel", "r_big_toe",
+            "r_small_toe", "r_heel"] + [f"r_hand_{i}" for i in range(20)] + ["r_wrist"] + \
+           [f"l_hand_{i}" for i in range(20)] + ["l_wrist", "l_olecranon", "r_olecranon", "l_cubital_fossa",
+                                                 "r_cubital_fossa", "l_acromion", "r_acromion", "neck"]
+K = {n: i for i, n in enumerate(KP_NAMES)}
+# fist ~ middle finger first joint (MHR70: right_middle_first_joint=30, left=51)
+K["r_fist"], K["l_fist"] = 30, 51
+
+
+def load(repo="facebook/sam-3d-body-dinov3"):
+    from sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body_hf
+    model, cfg = load_sam_3d_body_hf(repo)
+    return SAM3DBodyEstimator(model, cfg)
+
+
+def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=50):
+    from . import landmarks as LM
+    est = estimator or load()
+    lm_table = LM.load()                                  # virtual markers: landmark -> LOD1 vertex index
+    lm_names = list(lm_table)
+    lm_idx = np.array([lm_table[k]["vertex"] for k in lm_names])
+    lookup = {tid: {int(f): i for i, f in enumerate(tracks[tid]["frames"])} for tid in track_ids}
+    raw = {tid: {k: [] for k in ("frames", "mhr", "shape", "scale", "kp3d", "cam_t", "joints", "focal", "markers")}
+           for tid in track_ids}
+    cap = cv2.VideoCapture(str(video_path))
+    fi = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        present = [(tid, lookup[tid][fi]) for tid in track_ids if fi in lookup[tid]]
+        if present:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            boxes = np.stack([tracks[tid]["boxes"][i] for tid, i in present]).astype(np.float32)
+            outs = est.process_one_image(rgb, bboxes=boxes, inference_type=inference_type)
+            for (tid, _), o in zip(present, outs):
+                r = raw[tid]
+                r["frames"].append(fi)
+                r["mhr"].append(o["mhr_model_params"])
+                r["shape"].append(o["shape_params"])
+                r["scale"].append(o["scale_params"])
+                r["kp3d"].append(o["pred_keypoints_3d"])
+                r["cam_t"].append(o["pred_cam_t"])
+                r["joints"].append(o["pred_joint_coords"])
+                r["focal"].append(o["focal_length"])
+                assert o["pred_vertices"].shape[0] == 18439, "landmark indices are for MHR LOD1"
+                r["markers"].append(o["pred_vertices"][lm_idx])
+        if log_every and fi % log_every == 0:
+            print(f"      SAM 3D Body: frame {fi}", flush=True)
+        fi += 1
+    cap.release()
+    out = {tid: _finalise({k: np.array(v) for k, v in raw[tid].items()}, fps) for tid in track_ids}
+    for r in out.values():
+        r["marker_names"] = lm_names
+    return out
+
+
+def _odd(n):
+    return max(5, int(n) | 1)
+
+
+def _finalise(r, fps):
+    """Camera coords (x right, y down, z forward) -> Y-up; add translation; gravity-align with the floor; smooth."""
+    n = len(r["frames"])
+    to_up = np.array([1.0, -1.0, -1.0])
+    kp = (r["kp3d"] + r["cam_t"][:, None, :]) * to_up
+    joints = (r["joints"] + r["cam_t"][:, None, :]) * to_up
+    markers = (r["markers"] + r["cam_t"][:, None, :]) * to_up
+    # gravity: fit a plane through the lowest foot points over the clip, rotate its normal to +Y
+    feet = kp[:, [K["l_heel"], K["r_heel"], K["l_big_toe"], K["r_big_toe"]]].reshape(-1, 3)
+    R = _floor_rotation(feet)
+    kp, joints, markers = kp @ R.T, joints @ R.T, markers @ R.T
+    floor_y = np.percentile(kp[:, [K["l_heel"], K["r_heel"], K["l_big_toe"], K["r_big_toe"]], 1], 3)
+    kp[..., 1] -= floor_y
+    joints[..., 1] -= floor_y
+    markers[..., 1] -= floor_y
+    if n >= 7:  # light smoothing; the viewer interpolates between frames
+        w = min(_odd(0.12 * fps), n - (1 - n % 2))
+        kp = savgol_filter(kp, w, 2, axis=0)
+        joints = savgol_filter(joints, w, 2, axis=0)
+        markers = savgol_filter(markers, w, 2, axis=0)
+        mhr = savgol_filter(r["mhr"], w, 2, axis=0)
+    else:
+        mhr = r["mhr"]
+    return dict(frames=r["frames"], kp3d=kp, joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
+                shape=np.median(r["shape"], axis=0), scale=np.median(r["scale"], axis=0), floor_rot=R,
+                cam_t=r["cam_t"], focal=r["focal"])
+
+
+def _floor_rotation(pts):
+    """Rotation that maps the floor normal (estimated from low foot points) onto +Y."""
+    pts = pts[~np.isnan(pts).any(1)]
+    if len(pts) < 10:
+        return np.eye(3)
+    low = pts[pts[:, 1] <= np.percentile(pts[:, 1], 30)]
+    c = low.mean(0)
+    _, _, vt = np.linalg.svd(low - c)
+    nrm = vt[2] * np.sign(vt[2][1] or 1)
+    up = np.array([0.0, 1.0, 0.0])
+    v, cth = np.cross(nrm, up), float(nrm @ up)
+    if np.linalg.norm(v) < 1e-8 or cth < 0.8:  # degenerate or implausible tilt (>37 deg): keep camera frame
+        return np.eye(3)
+    vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + vx + vx @ vx / (1 + cth)
