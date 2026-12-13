@@ -1,0 +1,343 @@
+"""Where is the ring? Register the boxing ring from the video, in the same 3D frame as the fighters.
+
+1. Canvas colour = the colour right under the fighters' feet (works for any canvas colour / venue).
+2. Per sampled frame: canvas mask (largest region of that colour); its upper boundary, outside the people's boxes,
+   is the canvas edge as seen from the camera (far side, and the sides running toward the camera near corners).
+3. Every edge pixel is cast onto the shared floor with the SAME camera model as the fighters (camera compensation:
+   pan/tilt/zoom, SAM focal, shared floor plane) -> canvas-edge points in metres, in the fighters' frame.
+4. Fit the ring: the dominant straight edge (far side, RANSAC), then a perpendicular side edge at one of its ends
+   (corner). The ring square of the sport pack (canvas 7.3 m) is placed against them.
+Result: a rigid transform world -> ring coordinates (far side at -z, camera side at +z, centre at 0).
+"""
+import cv2
+import numpy as np
+
+from . import camcomp
+
+COCO_ANKLES = (15, 16)
+
+
+def canvas_colour(cap, tracks, tids, every=15):
+    samp = []
+    for tid in tids:
+        tr = tracks[tid]
+        fr = list(map(int, tr["frames"]))
+        for i in range(0, len(fr), every):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, fr[i])
+            ok, im = cap.read()
+            if not ok:
+                continue
+            hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+            bh = tr["boxes"][i][3] - tr["boxes"][i][1]
+            for a in COCO_ANKLES:
+                x, y, c = tr["kp"][i][a]
+                if c < 0.5:
+                    continue
+                for dx in (-0.08, 0.0, 0.08):
+                    xx, yy = int(x + dx * bh), int(y + 0.05 * bh)
+                    if 0 <= xx < im.shape[1] and 0 <= yy < im.shape[0]:
+                        samp.append(hsv[yy, xx])
+    return np.median(np.array(samp, float), 0) if len(samp) >= 20 else None
+
+
+def canvas_mask(im, hsv_ref):
+    hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV).astype(float)
+    dh = np.abs(hsv[..., 0] - hsv_ref[0])
+    dh = np.minimum(dh, 180 - dh)
+    m = ((dh < 10) & (hsv[..., 1] > hsv_ref[1] * 0.45) & (hsv[..., 2] > hsv_ref[2] * 0.5)).astype(np.uint8)
+    k = max(5, im.shape[0] // 45)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((k // 3 | 1, k // 3 | 1), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[big, cv2.CC_STAT_AREA] < 0.03 * m.size:
+        return None
+    return lab == big
+
+
+def edge_pixels(mask, boxes, step=6):
+    """Upper boundary of the canvas per column, skipping columns hidden by people and image borders."""
+    h, w = mask.shape
+    hidden = np.zeros(w, bool)
+    for b in boxes:
+        x1, y1, x2, y2 = b[:4]
+        pad = 0.1 * (x2 - x1)
+        hidden[max(0, int(x1 - pad)):min(w, int(x2 + pad))] = True
+    out = []
+    for u in range(step, w - step, step):
+        if hidden[u]:
+            continue
+        col = np.flatnonzero(mask[:, u])
+        if len(col) < 0.05 * h:
+            continue
+        v = col[0]
+        if v <= 3:
+            continue
+        out.append((u, v))
+    return np.array(out, float).reshape(-1, 2)
+
+
+def _line_ransac(P, thr=0.12, iters=400, rng=np.random.default_rng(0)):
+    best, bi = None, None
+    for _ in range(iters):
+        a, b = P[rng.choice(len(P), 2, replace=False)]
+        d = b - a
+        if np.linalg.norm(d) < 0.5:
+            continue
+        d /= np.linalg.norm(d)
+        n = np.array([-d[1], d[0]])
+        inl = np.abs((P - a) @ n) < thr
+        if best is None or inl.sum() > best:
+            best, bi = inl.sum(), inl
+    if bi is None:
+        return None
+    Q = P[bi]                                             # refit by PCA
+    c = Q.mean(0)
+    d = np.linalg.svd(Q - c)[2][0]
+    return c, d, bi
+
+
+def collect_edges(video_path, tracks, tids, frames_by_tid, every=4):
+    """Canvas-edge pixels per sampled frame: {frame: (M,2) uv}, plus the canvas colour."""
+    cap = cv2.VideoCapture(str(video_path))
+    ref = canvas_colour(cap, tracks, tids)
+    if ref is None:
+        return None, None
+    boxes_by = {}
+    for tr in tracks.values():
+        for f, b in zip(tr["frames"], tr["boxes"]):
+            boxes_by.setdefault(int(f), []).append(b)
+    frames = sorted({int(f) for t in tids for f in frames_by_tid[t]})
+    edges = {}
+    for f in frames[::every]:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+        ok, im = cap.read()
+        if not ok:
+            continue
+        m = canvas_mask(im, ref)
+        if m is None:
+            continue
+        uv = edge_pixels(m, boxes_by.get(f, []))
+        if len(uv) >= 5:
+            edges[f] = uv
+    cap.release()
+    return edges, ref
+
+
+def _rays(cam, edges, max_pts=3000, rng=np.random.default_rng(0)):
+    """World directions (before the tilt refinement) as A + k * B, k = focal scale."""
+    A, B = [], []
+    for f, uv in edges.items():
+        a = np.stack([uv[:, 0] - cam["w"] / 2, uv[:, 1] - cam["h"] / 2, np.zeros(len(uv))], 1)
+        b = np.tile([0.0, 0.0, cam["focal"] * cam["zoom"][f]], (len(uv), 1))
+        for X, L in ((a, A), (b, B)):
+            L.append(((X @ cam["R"][f].T) * camcomp.TO_UP) @ cam["floor_rot"].T)
+    A, B = np.concatenate(A), np.concatenate(B)
+    if len(A) > max_pts:
+        idx = rng.choice(len(A), max_pts, replace=False)
+        A, B = A[idx], B[idx]
+    return A, B
+
+
+def _tilt(ax, az):
+    cx, sx, cz, sz = np.cos(ax), np.sin(ax), np.cos(az), np.sin(az)
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return Rz @ Rx
+
+
+def _to_ring_xz(prm, A, B):
+    lk, ax, az, lh, th, cx, cz = prm
+    d = (A + np.exp(lk) * B) @ _tilt(ax, az).T
+    h = np.exp(lh)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lam = np.where(d[:, 1] < -1e-6, h / -d[:, 1], np.nan)
+    x, z = lam * d[:, 0] - cx, lam * d[:, 2] - cz
+    c, s = np.cos(th), np.sin(th)
+    return x * c + z * s, -x * s + z * c
+
+
+def _boundary_dist(x, z, H):
+    ax_, az_ = np.abs(x), np.abs(z)
+    inside = (ax_ <= H) & (az_ <= H)
+    d_in = H - np.maximum(ax_, az_)
+    d_out = np.hypot(np.maximum(ax_ - H, 0), np.maximum(az_ - H, 0))
+    return np.where(inside, d_in, d_out)
+
+
+def _clusters(P, half):
+    """Split floor points (initial guess) into far edge / left side / right side by RANSAC lines."""
+    far = _line_ransac(P)
+    if far is None:
+        return None
+    c, d, inl = far
+    n = np.array([-d[1], d[0]])
+    if c @ n > 0:
+        n = -n                                       # toward the camera (origin)
+    ex = np.array([n[1], -n[0]])
+    along, away = (P - c) @ ex, (P - c) @ n
+    a_far = along[inl]
+    lo_a, hi_a = np.percentile(a_far, 2), np.percentile(a_far, 98)
+    sides = {}
+    for name, sel in (("left", (~inl) & (away > 0.25) & (along < lo_a + 1.5)),
+                      ("right", (~inl) & (away > 0.25) & (along > hi_a - 1.5))):
+        idx = np.flatnonzero(sel)
+        if len(idx) < 15:
+            continue
+        ln = _line_ransac(P[idx], thr=0.15)
+        if ln is None or ln[2].sum() < 12:
+            continue
+        sides[name] = idx[ln[2]]
+    return dict(far=np.flatnonzero(inl), c=c, ex=ex, n=n, lo=lo_a, hi=hi_a, **sides)
+
+
+def _resid(q, A, B, half, groups):
+    x, z = _to_ring_xz(q, A, B)
+    out = []
+    for name, idx in groups.items():                 # every edge weighs the same, however many pixels it has
+        r = {"far": z[idx] + half, "left": x[idx] + half, "right": x[idx] - half}[name]
+        out.append(np.nan_to_num(r, nan=3.0) / np.sqrt(len(idx)))
+    w = 0.15
+    out.append(w * np.array([q[0] / 0.3, q[1] / 0.07, q[2] / 0.07]))   # lens ~SAM's, tilt ~0
+    return np.concatenate(out)
+
+
+def fit(cam, edges, half=3.65, log=True):
+    """Solve floor tilt, camera height (and lens) and the ring pose from the canvas edges: the far edge plus the
+    side edges seen near the corners. Two side edges fix the scale (canvas width = sport pack size); with one
+    side edge the camera height from the fighters' feet is kept; with none only the far edge (yaw, depth)."""
+    from scipy.optimize import least_squares
+    A, B = _rays(cam, edges)
+    h0 = -cam["floor_y"]
+    p0 = np.array([0.0, 0, 0, np.log(h0), 0, 0, 0])
+    x, z = _to_ring_xz(p0, A, B)
+    P = np.stack([x, z], 1)
+    ok = ~np.isnan(P).any(1)
+    ok &= np.linalg.norm(np.nan_to_num(P) - np.nanmedian(P, 0), axis=1) < 20
+    keep = np.flatnonzero(ok)
+    cl = _clusters(P[keep], half)
+    if cl is None:
+        return None
+    groups = {k: keep[cl[k]] for k in ("far", "left", "right") if k in cl}
+    th = np.arctan2(cl["ex"][1], cl["ex"][0])
+    if "left" in groups and "right" in groups:
+        a0 = 0.5 * (cl["lo"] + cl["hi"])
+    elif "right" in groups:
+        a0 = cl["hi"] - half
+    elif "left" in groups:
+        a0 = cl["lo"] + half
+    else:
+        a0 = 0.5 * (cl["lo"] + cl["hi"])
+    ctr = cl["c"] + a0 * cl["ex"] + half * cl["n"]
+    p1 = np.array([0.0, 0, 0, np.log(h0), th, ctr[0], ctr[1]])
+    both = "left" in groups and "right" in groups
+    lo = np.array([np.log(0.6), -0.17, -0.17, np.log(0.5 if both else h0 * 0.999), -np.inf, -np.inf, -np.inf])
+    hi = np.array([np.log(2.0), 0.17, 0.17, np.log(12.0 if both else h0 * 1.001), np.inf, np.inf, np.inf])
+    if not both:
+        lo[0], hi[0] = -1e-3, 1e-3                     # nothing fixes the lens without two side edges
+    p1 = np.clip(p1, lo + 1e-9, hi - 1e-9)
+    best = least_squares(lambda q: _resid(q, A, B, half, groups), p1, bounds=(lo, hi), loss="soft_l1",
+                         f_scale=0.02, max_nfev=500)
+    lk, ax, az, lh, th, cx, cz = best.x
+    x, z = _to_ring_xz(best.x, A, B)
+    err = {k: float(np.nanmedian(np.abs({"far": z[i] + half, "left": x[i] + half, "right": x[i] - half}[k])) * 100)
+           for k, i in groups.items()}
+    out = dict(focal_scale=float(np.exp(lk)), focal=float(cam["focal"] * np.exp(lk)), tilt=[float(ax), float(az)],
+               cam_height=float(np.exp(lh)), yaw=float(th), center=[float(cx), float(cz)], half=half,
+               edges={k: len(i) for k, i in groups.items()}, edge_err_cm=err, n_points=int(len(A)),
+               scale_from="two side edges" if both else "fighters' feet (one/no side edge visible)")
+    if log:
+        print(f"      ring: edges {out['edges']} -> median error (cm) {', '.join(f'{k} {v:.0f}' for k, v in err.items())}; "
+              f"lens x{out['focal_scale']:.2f}, camera {out['cam_height']:.2f} m above the canvas "
+              f"(was {h0:.2f}), tilt {np.degrees(ax):+.1f}/{np.degrees(az):+.1f} deg, scale from {out['scale_from']}")
+    return out
+
+
+def register(video_path, tracks, tids, cam, frames_by_tid, half=3.65, every=4, log=True):
+    edges, ref = collect_edges(video_path, tracks, tids, frames_by_tid, every)
+    if not edges:
+        if log:
+            print("      ring: no canvas found -> fighters stay centred, ring not registered")
+        return None
+    r = fit(cam, edges, half, log)
+    if r is not None:
+        r["canvas_hsv"] = ref.tolist()
+    return r
+
+
+def world_matrix(ring, cam):
+    """Rotation (3x3) and offset: reference-camera point X -> ring coords = M @ (X * TO_UP) + o."""
+    th = ring["yaw"]
+    c, s = np.cos(th), np.sin(th)
+    Ry = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])          # (x, z) -> (x c + z s, -x s + z c)
+    M = Ry @ _tilt(*ring["tilt"]) @ cam["floor_rot"]
+    o = Ry @ np.array([-ring["center"][0], ring["cam_height"], -ring["center"][1]])
+    o[1] = ring["cam_height"]
+    return M, o
+
+
+def place(sk, tids, cam, ring, fps, log=True):
+    """Put every fighter where his feet touch the canvas in the image (depth from the ring, not from SAM's guess).
+    The body is shifted along the ray of its lowest foot, so its 2D projection stays (almost) unchanged; frames
+    with no foot on the floor are interpolated. Writes ring coordinates into kp3d/xyz/joints/markers."""
+    from scipy.signal import savgol_filter
+    from .pose3d_sam import K
+    M, o = world_matrix(ring, cam)
+    k = ring["focal_scale"]
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
+    for t in tids:
+        s = sk[t]
+        n = len(s["frames"])
+        fix = lambda X: X * np.array([1.0, 1.0, k])           # same pixel ray under the solved lens
+        P = fix(s["kp3d_cam"])
+        Fy = ((P[:, soles] * camcomp.TO_UP) @ M.T)[..., 1]     # height of each sole point relative to the camera
+        lo = np.argmin(Fy, axis=1)
+        F = P[np.arange(n), [soles[i] for i in lo]]           # lowest foot point per frame (camera coords)
+        uF = ((F * camcomp.TO_UP) @ M.T)[:, 1]
+        mu = np.where(uF < -1e-3, -o[1] / uF, np.nan)
+        # every frame: a boxer practically always has a foot on the canvas (detected contacts miss many frames,
+        # and falling back to SAM's depth there is exactly what made the feet slide). Jumps are short; a running
+        # median removes them before light smoothing.
+        good = np.isfinite(mu) & (mu > 0.2) & (mu < 5)
+        idx = np.arange(n)
+        mu = np.interp(idx, idx[good], mu[good]) if good.any() else np.ones(n)
+        if n >= 9:
+            from scipy.ndimage import median_filter
+            mu = median_filter(mu, size=max(3, int(0.1 * fps) | 1), mode="nearest")
+            mu = savgol_filter(mu, min(max(5, int(0.2 * fps) | 1), n - (1 - n % 2)), 2)
+        shift = (mu - 1)[:, None] * F                             # camera coords
+        for key in camcomp.CAM_KEYS:
+            if key in s:
+                s[key] = fix(s[key]) + shift[:, None, :]
+        s["cam_t"] = fix(s["cam_t"]) + shift
+        W = lambda X: (X * camcomp.TO_UP) @ M.T + o
+        s["kp3d"] = W(s["kp3d_cam"])
+        s["xyz"] = s["kp3d"]
+        if "joints_cam" in s:
+            s["joints"] = W(s["joints_cam"])
+        if "markers_cam" in s:
+            s["markers"] = W(s["markers_cam"])
+        s["floor_rot"] = M
+        s["in_ring"] = True
+        if log:
+            pel = s["kp3d"][:, [K["l_hip"], K["r_hip"]]].mean(1)
+            print(f"      ring placement ({t}): depth x{np.median(mu):.2f} vs SAM, feet on canvas in {good.mean():.0%} "
+                  f"of frames, pelvis x {pel[:, 0].min():+.1f}..{pel[:, 0].max():+.1f} z {pel[:, 2].min():+.1f}..{pel[:, 2].max():+.1f} m")
+
+
+def to_ring(X, ring):
+    """World points (..., 3) -> ring coordinates (same y)."""
+    c, ex, ez = np.array(ring["center"]), np.array(ring["ex"]), np.array(ring["ez"])
+    rel = X[..., [0, 2]] - c
+    out = X.copy()
+    out[..., 0] = rel @ ex
+    out[..., 2] = rel @ ez
+    return out
+
+
+def rotation(ring):
+    """3x3 rotation of to_ring (for orientations / glb root)."""
+    ex, ez = ring["ex"], ring["ez"]
+    return np.array([[ex[0], 0, ex[1]], [0, 1, 0], [ez[0], 0, ez[1]]])

@@ -42,9 +42,9 @@ def _kabsch(a, b):
     return Vt.T @ np.diag([1, 1, d]) @ U.T
 
 
-def camera_poses(A, w, h, hfov_deg=60.0):
-    """Per frame: zoom factor and rotation (frame camera -> reference camera)."""
-    f0 = (w / 2) / np.tan(np.radians(hfov_deg) / 2)
+def camera_poses(A, w, h, hfov_deg=60.0, focal=None):
+    """Per frame: zoom factor and rotation (frame camera -> reference camera). focal: SAM's focal (px) if known."""
+    f0 = focal or (w / 2) / np.tan(np.radians(hfov_deg) / 2)
     cx, cy = w / 2, h / 2
     gu, gv = np.meshgrid(np.linspace(0.1, 0.9, 5) * w, np.linspace(0.1, 0.9, 4) * h)
     px = np.stack([gu.ravel(), gv.ravel(), np.ones(gu.size)], 1)
@@ -67,7 +67,8 @@ def compensate(sk, tids, T, n_frames, w, h, shots=None, hfov_deg=60.0, log=True)
     if not tids:
         return
     A = accumulate(T, n_frames, shots)
-    zoom, R = camera_poses(A, w, h, hfov_deg)
+    focal = float(np.median(np.concatenate([np.ravel(sk[t]["focal"]) for t in tids]))) if all("focal" in sk[t] for t in tids) else None
+    zoom, R = camera_poses(A, w, h, hfov_deg, focal)
     for t in tids:
         s = sk[t]
         fr = np.asarray(s["frames"]).astype(int)
@@ -98,4 +99,19 @@ def compensate(sk, tids, T, n_frames, w, h, shots=None, hfov_deg=60.0, log=True)
         print(f"      camera compensation: zoom {zoom.min():.2f}-{zoom.max():.2f}x, "
               f"pan/tilt up to {np.degrees(np.arccos(np.clip((np.trace(R, axis1=1, axis2=2) - 1) / 2, -1, 1))).max():.0f} deg; "
               f"shared floor for {len(tids)} people")
-    return dict(zoom=zoom, R=R)
+    return dict(zoom=zoom, R=R, floor_rot=Rfl, floor_y=float(floor_y),
+                focal=focal or (w / 2) / np.tan(np.radians(hfov_deg) / 2), w=w, h=h)
+
+
+def floor_points(cam, frame, uv):
+    """Image pixels (M,2) of frame -> points on the shared floor (M,3) in world coords (NaN if above horizon)."""
+    f = cam["focal"] * cam["zoom"][frame]
+    d = np.stack([uv[:, 0] - cam["w"] / 2, uv[:, 1] - cam["h"] / 2, np.full(len(uv), f)], 1)
+    d = d @ cam["R"][frame].T                                       # into the reference camera
+    dw = (d * TO_UP) @ cam["floor_rot"].T                           # world direction
+    c = np.array([0.0, -cam["floor_y"], 0.0])                       # camera centre in world
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lam = -c[1] / dw[:, 1]
+    P = c + lam[:, None] * dw
+    P[~(lam > 0)] = np.nan
+    return P

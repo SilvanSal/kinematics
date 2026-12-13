@@ -150,7 +150,14 @@ def main():
         if not all(c.get("kind") in ("static", "near-static", "static-assumed") for c in mot_):
             if T_all is not None:     # undo pan/tilt/zoom for everybody together, then ONE shared floor
                 from . import camcomp
-                camcomp.compensate(sk, list(roles), T_all, vi["n_frames"], vi["width"], vi["height"], shots)
+                from . import ring as RING
+                cam_ = camcomp.compensate(sk, list(roles), T_all, vi["n_frames"], vi["width"], vi["height"], shots)
+                # find the ring (canvas edges) in the same camera model, then stand every fighter where his feet
+                # touch the canvas in the image -> positions relative to the ring, no drifting / moonwalking
+                ring_info = RING.register(vp, tracks, list(roles), cam_, {t_: sk[t_]["frames"] for t_ in roles}) if cam_ else None
+                if ring_info:
+                    RING.place(sk, list(roles), cam_, ring_info, fps)
+                    (out / "ring.json").write_text(json.dumps({k: v for k, v in ring_info.items()}, indent=1), encoding="utf-8")
             for tid in roles:
                 sk[tid] = _ps.smooth_translation(sk[tid], fps)
 

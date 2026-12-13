@@ -131,7 +131,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         xyz = s["xyz"] + s.get("root", np.zeros((len(s["xyz"]), 3)))[:, None, :]
         if mnames:
             xyz = np.concatenate([xyz, s["markers"]], axis=1)
-        p = dict(_contacts=s.get("contacts"), _cc=bool(s.get("camera_compensated")),
+        p = dict(_contacts=s.get("contacts"), _cc=bool(s.get("camera_compensated")), _ring=bool(s.get("in_ring")),
                  contacts=(np.asarray(s["contacts"]).astype(int).tolist() if s.get("contacts") is not None else None), role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
                  forward=meta[tid].get("forward"), kp3d=np.round(xyz, 3).tolist(),
                  events=[{**{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
@@ -203,6 +203,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
     K = {n: i for i, n in enumerate(kp_names)}
     hips = np.array(ath["kp3d"])[:, [K["l_hip"], K["r_hip"]]].mean(1)
     cx, cz = float(np.median(hips[:, 0])), float(np.median(hips[:, 2]))
+    if all(p.get("_ring") for p in people):        # registered on the real ring: its coordinates ARE the scene
+        cx = cz = 0.0
     for p in people:
         k = np.array(p["kp3d"])
         k[..., 0] -= cx
@@ -234,6 +236,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
     for p in people:
         p.pop("_contacts", None)
         p.pop("_cc", None)
+        p.pop("_ring", None)
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:
