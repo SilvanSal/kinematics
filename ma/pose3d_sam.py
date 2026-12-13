@@ -33,7 +33,7 @@ def load(repo="facebook/sam-3d-body-dinov3"):
     return SAM3DBodyEstimator(model, cfg)
 
 
-def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=50, refine=True,
+def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=10, refine=True,
         static_camera=False, size=None, raw_cache=None, height_m=None, contacts=None):
     import pickle
     from . import landmarks as LM
@@ -52,6 +52,8 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
                                  "global_rot", "body_pose", "hand_pose")}
            for tid in track_ids}
     cap = cv2.VideoCapture(str(video_path))
+    n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    t_start = __import__("time").time()
     fi = 0
     while True:
         ok, frame = cap.read()
@@ -78,7 +80,9 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
                 r["body_pose"].append(o["body_pose_params"])
                 r["hand_pose"].append(o["hand_pose_params"])
         if log_every and fi % log_every == 0:
-            print(f"      SAM 3D Body: frame {fi}", flush=True)
+            el = __import__("time").time() - t_start
+            eta = f", ~{el / fi * (n_total - fi) / 60:.0f} min left" if fi and n_total else ""
+            print(f"      SAM 3D Body: frame {fi}/{n_total}{eta}", flush=True)
         fi += 1
     cap.release()
     raws = {tid: {k: np.array(v) for k, v in raw[tid].items()} for tid in track_ids}
