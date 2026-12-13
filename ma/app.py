@@ -85,7 +85,9 @@ def _run(jid, args, stage):
     _update(jid, stage=stage)
     proc = subprocess.Popen([PY, "-m", "ma.cli", *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace")
+    tail = []                                   # last lines, so a crash shows its full traceback in the log
     for line in proc.stdout:
+        tail = (tail + [line])[-40:]
         if any(k in line for k in ("[1/6]", "[2/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]", "refine it", "SAM 3D Body: frame",
                                    "QA ", "calibration", "foot contact", "analytics", "fighter:", "select-only",
                                    "Error", "Traceback")):
@@ -93,6 +95,7 @@ def _run(jid, args, stage):
             _update(jid, progress=line.strip()[:200])
     proc.wait()
     if proc.returncode:
+        _log(jid, "---- last output ----\n" + "".join(tail))
         raise RuntimeError(f"pipeline failed in stage '{stage}' (see log)")
 
 
@@ -218,6 +221,18 @@ def select(jid: str, p: Pick):
         raise HTTPException(400, "job is not waiting for a selection")
     _update(jid, athlete=p.athlete, opponent=p.opponent, stage="queued_analysis")
     threading.Thread(target=stage_analyse, args=(jid,), daemon=True).start()
+    return _load()[jid]
+
+
+@app.post("/api/jobs/{jid}/retry")
+def retry(jid: str):
+    """Re-run a failed job from where it can: analysis if the people were picked (SAM output is cached), else prepare."""
+    job = _load().get(jid)
+    if not job or job["stage"] != "error":
+        raise HTTPException(400, "only failed jobs can be retried")
+    target = stage_analyse if job.get("athlete") is not None and job.get("video") else stage_prepare
+    _update(jid, stage="queued_analysis" if target is stage_analyse else "queued", error=None)
+    threading.Thread(target=target, args=(jid,), daemon=True).start()
     return _load()[jid]
 
 

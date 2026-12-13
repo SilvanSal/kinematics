@@ -102,7 +102,7 @@ function jobCard(j){
   return `<div class="card"><div class="row"><b>${j.meta?.title || j.url}</b><span class="stage ${j.stage}">${LABEL[j.stage] || j.stage}</span>
       <span class="muted">${range}</span><span style="flex:1"></span>
       ${j.viewer ? `<a href="${j.viewer}" target="_blank"><button class="primary">Open 3D viewer</button></a>` : ''}
-      <button class="small" onclick="toggleLog('${j.id}')">log</button></div>
+      <button class="small" onclick="toggleLog('${j.id}')">log</button>${j.stage === 'error' ? `<button class="small" onclick="retryJob('${j.id}')">retry</button>` : ''}</div>
     <div class="steps">${steps}</div><div class="muted">${j.error ? '⚠ ' + j.error : (j.progress || '')}</div>
     ${fighters}${pick}<pre id="log_${j.id}" style="display:${openLogs.has(j.id) ? '' : 'none'}"></pre></div>`;
 }
@@ -137,6 +137,7 @@ async function renderLib(){
 }
 
 refresh(); setInterval(() => { if ($('#page_new').style.display !== 'none') refresh(); }, 3000);
+async function retryJob(id){ await fetch(`/api/jobs/${id}/retry`, { method: 'POST' }); refresh && refresh(); }
 </script>
 </body>
 </html>

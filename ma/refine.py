@@ -192,7 +192,9 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
     if height_m:
         with torch.no_grad():
             z = torch.zeros((1, 3), device=dev)
-            rest = head.mhr_forward(z, z, torch.zeros_like(pose0[:1]), hand[:1], scale[:1], shape[:1], expr[:1])[0][0]
+            rest = head.mhr_forward(z, z, torch.zeros_like(pose0[:1]), hand[:1], scale[:1], shape[:1], expr[:1])
+            rest = rest[0] if isinstance(rest, (tuple, list)) else rest     # verts only -> plain tensor
+            rest = rest.reshape(-1, 3)
             h_rest = float(rest[:, 1].max() - rest[:, 1].min())
         k = height_m / h_rest
         for key in ("kp3d", "cam_t", "joints", "markers"):
