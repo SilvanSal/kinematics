@@ -3,14 +3,17 @@
 *Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13 (afternoon).*
 
 ## 0. MASTER PLAN (user-confirmed order, 2026-12-13 evening) — execute top to bottom, commit + push after each
-1. **Per-clip optimisation** (`ma/refine.py`): SMPLify-style temporal refinement of SAM output (2D fit, 3D prior,
+1. ✅ v1 DONE **Per-clip optimisation** (`ma/refine.py`, ~6 min/531 frames on RTX 2000): jitter (joint acc median 27→6),
+   2D fit 21.6→15.9 px, stance-foot slide median 45→3 cm/s (p90 still ~55: weight transfer, lead-foot steps).
+   Next: stronger double-support coupling, contact detection from 2D ankles, speed (windowed batches).
+   Original spec: SMPLify-style temporal refinement of SAM output (2D fit, 3D prior,
    smoothness, fixed shape/scales, foot contacts). Eval: `PYTHONPATH=. python research/refine_eval.py <clip>`.
    Fixes sliding + leg jitter. Never smooth MHR Euler params directly (wrap at ±180° caused the old root jumps).
-2. **Slow-mo close-up → live mapper**: detect replays/close-ups, match them to the live action by pose-sequence
+2. ✅ v1 DONE (synthetic 4/4, `ma/replay.py`, `research/replay_test.py`) **Slow-mo close-up → live mapper**: detect replays/close-ups, match them to the live action by pose-sequence
    alignment (DTW on view-invariant 3D features), estimate slow-mo factor + offset, fuse data (more samples per
    punch, e.g. knockouts). v1 + synthetic test, then real broadcast footage.
 3. **Tests on other videos**: steady-cam full-body first (Pexels/own tripod), then broadcast fights.
-4. **Fighter stats lookup step**: for known fighters fetch height/reach (public records, cited) → athlete table →
+4. ✅ DONE (`ma/fighters.py`, `--fighter`) **Fighter stats lookup step**: for known fighters fetch height/reach (public records, cited) → athlete table →
    fixed body scale/limb proportions in SAM refinement.
 5. **Deep analytics** (research first): punches thrown/landed-style output stats, distance covered in the ring
    (e.g. Ali's movement), ring position/centre control, rhythm & bursts, predictability (transition entropy),
