@@ -14,9 +14,9 @@
    4.2
   ]
  },
- "background": "#f4f5f7",
+ "background": "#000000",
  "floor": {
-  "color": "#e9eaec",
+  "color": "#000000",
   "size": 30
  },
  "primitives": [
@@ -33,7 +33,7 @@
     -0.46,
     0
    ],
-   "color": "#d9d9d6"
+   "color": "#1a1a1a"
   },
   {
    "type": "box",
@@ -158,6 +158,16 @@
     3.05
    ],
    "color": "#ffffff"
+  },
+  {
+   "type": "grid",
+   "name": "canvas_grid",
+   "size": 7.3,
+   "step": 0.5,
+   "major": 1.0,
+   "y": 0.002,
+   "color": "#d6d8db",
+   "major_color": "#b9bcc1"
   },
   {
    "type": "tube",

@@ -66,7 +66,7 @@ def align_glb(glb_path, person_sk):
 
 
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
-          calib=None, cam_motion=None):
+          calib=None, cam_motion=None, qa=None, display_upsample=3):
     people = []
     for tid, role in roles.items():
         s = sk[tid]
@@ -76,6 +76,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                  events=[{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
                                              "frame_end", "confidence")} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        if qa and tid in qa:
+            p["qa"] = {k: qa[tid][k] for k in ("status", "quality_score", "repaired", "flagged")}
         fw = meta[tid].get("footwork")
         if fw:
             p["footwork"] = [{k: e[k] for k in ("label", "token", "frame_start", "frame_end", "detail")} for e in fw["events"]]
@@ -144,6 +146,9 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             baked = src.with_name(src.stem + "_baked.glb")
             p95, mx = bake(src, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
             print(f"      baked root motion into glb: root rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
+            from glb_smooth import smooth_resample
+            size = smooth_resample(baked, baked, factor=display_upsample)
+            print(f"      display smoothing: x{display_upsample} spline keyframes, glb {size / 1e6:.2f} MB")
             p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
             p.pop("align")
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,

@@ -80,6 +80,17 @@ def main():
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
 
+    # ---- automatic quality gate: plausibility checks + safe repairs (before anything is measured)
+    from . import qa as QA
+    qa_reports = {}
+    for tid, role in roles.items():
+        sk[tid].setdefault("J", pose3d.J)
+        rep_ = QA.gate(sk[tid], fps, role)
+        qa_reports[tid] = rep_
+        print("      " + QA.summary_line(rep_))
+    (out / "qa_report.json").write_text(json.dumps({r["role"]: r for r in qa_reports.values()}, indent=1),
+                                        encoding="utf-8")
+
     # ---- camera motion per shot + static-camera calibration with foot locking
     from . import calibration as CAL
     boxes = {}
@@ -115,6 +126,7 @@ def main():
         evs, m = E.detect_punches(sk[tid], fps, stance_override=args.stance if roles[tid] == "athlete" else None)
         from . import body_params, footwork as FW
         evs = body_params.augment(evs, sk[tid], fps)
+        evs = QA.flag_events(evs, qa_reports[tid])
         sk_fw = dict(sk[tid], J=sk[tid].get("J", pose3d.J),
                      xyz=sk[tid]["xyz"] + sk[tid].get("root", np.zeros((len(sk[tid]["xyz"]), 3)))[:, None, :])
         fw = FW.analyse(sk_fw, fps, m.get("forward", [0, 0, 1]))
@@ -186,7 +198,7 @@ def main():
         names = pose3d.NAMES
     from . import viewer_data as VD
     VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig,
-             calib=calib, cam_motion=cam_motion)
+             calib=calib, cam_motion=cam_motion, qa=qa_reports)
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 

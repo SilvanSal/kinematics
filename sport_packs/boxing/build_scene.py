@@ -13,7 +13,7 @@ ROPE_HEIGHTS = [0.41, 0.71, 1.02, 1.32]   # m above canvas (4 ropes)
 POST_HEIGHT = 1.45
 APRON = 0.60                  # canvas beyond the ropes
 PLATFORM_DEPTH = 0.9          # platform below canvas level (canvas = y 0)
-COLORS = {"canvas": "#f2f2f0", "apron": "#e6e6e3", "platform": "#d9d9d6", "rope": "#ffffff",
+COLORS = {"canvas": "#f2f2f0", "apron": "#e6e6e3", "platform": "#1a1a1a", "rope": "#ffffff",
           "post": "#bfbfbf", "corner_red": "#c8102e", "corner_blue": "#1f4fbf", "corner_neutral": "#ffffff"}
 
 h = RING_INSIDE / 2
@@ -30,6 +30,9 @@ for x, z, c in corners:
                   "pos": [x * 1.02, POST_HEIGHT / 2, z * 1.02], "color": COLORS["post"]})
     prims.append({"type": "box", "name": "corner_pad", "size": [0.16, ROPE_HEIGHTS[-1] - ROPE_HEIGHTS[0] + 0.2, 0.16],
                   "pos": [x, (ROPE_HEIGHTS[0] + ROPE_HEIGHTS[-1]) / 2, z], "color": COLORS[c]})
+# subtle distance grid on the canvas: thin lines every 0.5 m, slightly stronger every 1 m (centred on the ring)
+prims.append({"type": "grid", "name": "canvas_grid", "size": 2 * out, "step": 0.5, "major": 1.0, "y": 0.002,
+              "color": "#d6d8db", "major_color": "#b9bcc1"})
 for y in ROPE_HEIGHTS:
     pts = [[-h, y, -h], [h, y, -h], [h, y, h], [-h, y, h], [-h, y, -h]]
     for a, b in zip(pts, pts[1:]):
@@ -37,7 +40,7 @@ for y in ROPE_HEIGHTS:
 
 scene = {"sport": "boxing", "name": "Standard boxing ring", "units": "m",
          "camera": {"target": [0, 1.0, 0], "position": [3.2, 2.0, 4.2]},
-         "background": "#f4f5f7", "floor": {"color": "#e9eaec", "size": 30},
+         "background": "#000000", "floor": {"color": "#000000", "size": 30},
          "primitives": prims,
          "sources": ["TODO: cite ring dimension rules found in the research step"]}
 Path(__file__).with_name("scene.json").write_text(json.dumps(scene, indent=1), encoding="utf-8")

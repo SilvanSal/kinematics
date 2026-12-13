@@ -42,6 +42,11 @@ def excerpt(clip, a, b, lod=3):
         full_gdy = p.get("ground_dy")
         p["events"] = [e for e in p["events"] if f0 <= e["frame_start"] and e["frame_end"] <= f1]
         p["combos"] = [c for c in p["combos"] if f0 / d["fps"] <= c["t_start"] and c["t_end"] <= f1 / d["fps"]]
+        if p.get("footwork"):
+            p["footwork"] = [e for e in p["footwork"] if f0 <= e["frame_start"] <= f1]
+        if p.get("qa"):
+            p["qa"] = dict(p["qa"], flagged=[f for f in p["qa"]["flagged"] if f0 <= f <= f1],
+                           repaired=[f for f in p["qa"]["repaired"] if f0 <= f <= f1])
         if p.get("footprints"):
             p["footprints"] = [x for x in p["footprints"] if f0 <= x["frame0"] and x["frame1"] <= f1]
         if "glb_b64" in p:
@@ -67,6 +72,8 @@ def excerpt(clip, a, b, lod=3):
             baked = glb.with_name(glb.stem + "_baked.glb")
             p95, mx = bake(glb, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
             print(f"      baked root motion: rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
+            from glb_smooth import smooth_resample
+            smooth_resample(baked, baked, factor=2)
             p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
             p.pop("align")
             p.pop("ground_dy", None)

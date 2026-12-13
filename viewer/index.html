@@ -102,6 +102,12 @@ async function loadEnvironment(sport){
     else if (p.type==='tube'){ const a = new THREE.Vector3(...p.from), b = new THREE.Vector3(...p.to);
       m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, a.distanceTo(b), 10), mat);
       m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), b.clone().sub(a).normalize()); }
+    else if (p.type==='grid'){        // subtle distance grid (lines every `step` m, stronger every `major` m)
+      const pts = [], cols = [], h = p.size / 2, minor = new THREE.Color(p.color), major = new THREE.Color(p.major_color || p.color);
+      for (let v = -h; v <= h + 1e-6; v += p.step){ const isMajor = Math.abs(v / p.major - Math.round(v / p.major)) < 1e-6, c = isMajor ? major : minor;
+        pts.push(-h, p.y, v, h, p.y, v, v, p.y, -h, v, p.y, h); for (let k = 0; k < 4; k++) cols.push(c.r, c.g, c.b); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+      envGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }))); continue; }
     if (!m) continue; if (p.pos) m.position.set(...p.pos);
     m.castShadow = p.name==='corner_pad' || p.type!=='box'; m.receiveShadow = true; envGroup.add(m);
   }
@@ -127,7 +133,7 @@ function legend(mode){
 
 // ---------- people ----------
 let LANDMARKS = null;
-let data, people = [], t = 0, duration = 1, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
+let data, people = [], t = 0, duration = 1, tStart = 0, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
 const trailGroup = new THREE.Group(); scene.add(trailGroup);
 const jointGroup = new THREE.Group(); scene.add(jointGroup);
 const printGroup = new THREE.Group(); scene.add(printGroup);   // footprints (foot contacts from calibration)
@@ -244,25 +250,30 @@ async function loadClip(name){
   for (const p of people) scene.remove(p.root);
   people = data.people.map(p => new Person(p, data.fps, data.kp_names));
   await Promise.all(people.map(p => p.init(data.rig)));
-  duration = Math.max(...people.map(p => p.t0 + (p.n - 1) / data.fps)); $('#slider').max = duration;
+  duration = Math.max(...people.map(p => p.t0 + (p.n - 1) / data.fps)); tStart = Math.min(...people.map(p => p.t0));
+  $('#slider').min = tStart; $('#slider').max = duration;
+  const pos = sec => ((sec - tStart) / Math.max(duration - tStart, 1e-6) * 100) + '%';
   const a = data.people.find(p=>p.role==='athlete');
   const cam = data.camera ? `<div class="muted">camera: ${data.camera.camera_height_m.toFixed(2)} m high, pitch ${data.camera.camera_pitch_deg.toFixed(1)}°, FOV ${data.camera.hfov_deg.toFixed(0)}° (${data.camera.fov_source})</div>` : `<div class="muted">not calibrated (${(data.camera_motion||[]).map(c=>c.kind).join(', ') || 'camera unknown'})</div>`;
-  $('#ath').innerHTML = cam + `<div>Stance: <b>${a.stance}</b> · ${a.steps ? a.steps.length + ' steps' : ''}</div><div class="muted">${data.backend} · body: ${a.glb_b64||a.glb_url ? 'MHR rig' : 'keypoints only'} · ${data.fps.toFixed(0)} fps video · ${a.kp3d.length} frames</div>`;
+  const qa = a.qa ? `<div class="muted">quality gate: <b style="color:${a.qa.status==='pass'?'#8fe39c':a.qa.status==='warn'?'#f5a524':'#e5484d'}">${a.qa.status.toUpperCase()}</b> (score ${a.qa.quality_score}, repaired ${a.qa.repaired.length}, untrusted ${a.qa.flagged.length} frames)</div>` : '';
+  $('#ath').innerHTML = qa + cam + `<div>Stance: <b>${a.stance}</b> · ${a.steps ? a.steps.length + ' steps' : ''}</div><div class="muted">${data.backend} · body: ${a.glb_b64||a.glb_url ? 'MHR rig' : 'keypoints only'} · ${data.fps.toFixed(0)} fps video · ${a.kp3d.length} frames</div>`;
   $('#evlist').innerHTML = a.events.map((e,i)=>`<div class="ev" data-t="${e.frame_start/data.fps}" data-i="${i}"><span><span class="tok">${e.token}</span>${NAMES[e.label]||'?'}</span><span class="muted">${e.target} · ${(e.confidence*100|0)}%</span></div>`).join('') || '<span class="muted">none detected</span>';
   $('#combos').innerHTML = a.combos.map(c=>`<div class="combo" data-t="${c.t_start}">${c.tokens} <span class="muted">(${c.gaps_ms.join(', ')} ms)</span></div>`).join('') || '<span class="muted">none</span>';
   const fs = a.footwork_summary;
   $('#fw').innerHTML = fs ? `<div class="muted">stance: ${Object.entries(fs.stance_share).filter(([k,v])=>v>0.02).map(([k,v])=>k+' '+Math.round(v*100)+'%').join(', ')}<br>${fs.n_steps} steps · ${fs.n_pivots} pivots · ${fs.n_switches} stance switches<br>stance width ${fs.stance_width_leg} leg lengths</div>` : '<span class="muted">-</span>';
-  const tl = $('#timeline'); tl.querySelectorAll('.mark').forEach(m=>m.remove());
-  data.people.filter(p => p.role==='athlete').forEach(p => (p.footwork||[]).forEach(e => { const m = document.createElement('div'); m.className = 'mark fw'; m.textContent = e.token; m.title = `${e.label}: ${e.detail}`; m.style.left = (e.frame_start/data.fps/duration*100)+'%'; m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
-  data.people.forEach(p => p.events.forEach(e => { const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = (e.frame_peak/data.fps/duration*100)+'%'; m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
+  const tl = $('#timeline'); tl.querySelectorAll('.mark,.qa').forEach(m=>m.remove());
+  data.people.filter(p => p.role==='athlete').forEach(p => (p.footwork||[]).forEach(e => { const m = document.createElement('div'); m.className = 'mark fw'; m.textContent = e.token; m.title = `${e.label}: ${e.detail}`; m.style.left = pos(e.frame_start/data.fps); m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
+  data.people.forEach(p => p.events.forEach(e => { const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = pos(e.frame_peak/data.fps); m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
+  data.people.filter(p => p.qa).forEach(p => [...p.qa.flagged.map(f => [f, '#e5484d']), ...p.qa.repaired.map(f => [f, '#f5a524'])].forEach(([f, col]) => {
+    const m = document.createElement('div'); m.className = 'qa'; m.style.cssText = `position:absolute;top:30px;height:4px;width:2px;background:${col};left:${pos(f/data.fps)}`; tl.appendChild(m); }));
   document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
   const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);
   controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera();
-  seek(0);
+  seek(tStart);
 }
 
 function seek(time){
-  t = Math.max(0, Math.min(duration, time)); $('#slider').value = t;
+  t = Math.max(tStart, Math.min(duration, time)); $('#slider').value = t;
   trailGroup.clear(); jointGroup.clear(); let active = null;
   for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
   drawFootprints(t);
@@ -292,7 +303,7 @@ addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.prev
 const clock = new THREE.Clock();
 function loop(){
   requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1);
-  if (playing && data){ let nt = t + dt * speed; if (nt > duration) nt = 0; seek(nt); }   // continuous time → interpolated pose every display frame
+  if (playing && data){ let nt = t + dt * speed; if (nt > duration) nt = tStart; seek(nt); }   // continuous time → interpolated pose every display frame
   controls.update(); renderer.render(scene, camera);
 }
 const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (await fetch('data/index.json')).json();

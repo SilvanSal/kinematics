@@ -61,6 +61,20 @@ with file:// in the browser pane. The pane has no network: everything must be in
 - Athletic default body: identity from the shirtless boxer (`models/mhr/athletic_identity.npy`); preview
   `screens/5_mhr_body_skin_preview.html`. Realistic procedural gloves `viewer/glove.js`.
 
+## 3c. Automation + display (2026-12-13, late)
+- **QA gate** `ma/qa.py` (runs right after 3D, before calibration/analysis): anatomy (feet above hips/head),
+  left/right swaps, teleports (Hampel on body-local joints), speed limits (fist 16 m/s, body 6 m/s), spin
+  (> 1500 deg/s), bone-length drift, floor penetration. Safe local issues are repaired by interpolating ALL per-frame
+  arrays (keypoints, joints, markers, MHR params, cam_t); long runs are flagged → events get `qa_untrusted_frames`.
+  Report: `out/<clip>/qa_report.json`; viewer shows status + red/orange ticks. SAM clip: PASS; MediaPipe: FAIL.
+- **Display smoothing** `tools/glb_smooth.py`: Savitzky-Golay (5, 3) on quaternions + RotationSpline/CubicSpline
+  resampling ×3 (full clips) / ×2 (excerpts). Wrist velocity jumps p95 2.1 → 1.1 m/s. Display only.
+- Viewer timeline starts at the first data frame (excerpts started at 2.29 s but the timeline at 0 s = bug).
+- Ring scene: black surroundings, subtle canvas grid (0.5 m minor / 1 m major).
+- LLM role (user + decided): research (sport packs), video selection, interpretation/coaching, and naming
+  **unclassified moves** (cluster unknown events → keyframes → Claude proposes a name → user confirms once → new rule).
+  Everything measurable stays deterministic. TODO: implement the unclassified-move loop.
+
 ## 4. Current task: realistic body + better 3D  (user feedback: capsule dummy was "garbage")
 Goal: SAM 3D Body → MHR rigged mesh → three.js SkinnedMesh with interpolated playback.
 
