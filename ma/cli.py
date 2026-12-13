@@ -139,7 +139,9 @@ def main():
                              height_m={t_: (args.height_m if r_ == "athlete" else
                                             fighter_info.get("opponent", {}).get("height_m"))
                                        for t_, r_ in roles.items()},
-                             contacts=contacts)
+                             contacts=contacts,
+                             cam_motion=(dict(T=T_all, n=vi["n_frames"], w=vi["width"], h=vi["height"], shots=shots)
+                                         if T_all is not None else None))
         sk = {}
         for tid, r in res.items():
             idx = {int(f): i for i, f in enumerate(tracks[tid]["frames"])}

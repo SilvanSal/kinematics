@@ -65,7 +65,13 @@
         <b>J</b> jab · <b>C</b> cross · <b>H</b> lead hook · <b>K</b> rear hook · <b>U</b> lead uppercut · <b>I</b> rear uppercut ·
         <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the nearest label · <b>Space</b> play/pause · <b>←/→</b> frame by frame</p>
       <div class="row">Labelling: <button id="lab_who_a" class="small on">athlete</button><button id="lab_who_o" class="small">opponent</button><span class="muted">(<b>O</b> switches)</span></div>
-      <video id="lab_vid" muted playsinline preload="auto" style="width:100%;margin:6px 0;border-radius:6px;background:#000"></video>
+      <video id="lab_vid" muted playsinline preload="auto" title="click: play / pause" style="width:100%;margin:6px 0;border-radius:6px;background:#000;cursor:pointer"></video>
+      <div class="row"><button id="lab_play">▶ Play ¼×</button><button id="lab_back">◀ frame</button><button id="lab_fwd">frame ▶</button></div>
+      <div class="muted" style="margin:6px 0 2px">At full extension of a punch, click:</div>
+      <div id="lab_btns" style="display:flex;flex-wrap:wrap;gap:4px">
+        <button data-l="j">Jab (J)</button><button data-l="c">Cross (C)</button><button data-l="h">Lead hook (H)</button>
+        <button data-l="k">Rear hook (K)</button><button data-l="u">Lead upper (U)</button><button data-l="i">Rear upper (I)</button>
+        <button data-l="n">Not a punch (N)</button><button data-l="b">→ to the body (B)</button></div>
       <div id="lab_vid_note" class="muted" style="display:none">Video not kept for this clip: tick "keep video" in the app to label next to the real footage.</div>
       <div class="row"><button id="lab_save">Save labels</button><button id="lab_dl">Download JSON</button><span id="lab_status" class="muted"></span></div>
       <div id="lab_list" style="margin-top:8px"></div>
@@ -530,17 +536,27 @@ async function loadLabels(clip){
   try { const r = await fetch(`/api/labels/${clip}`); if (r.ok) LABELS = (await r.json()).labels || []; } catch {}
   renderLabels();
 }
+function labelKey(k){
+  if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); return; }
+  if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l');
+    $('#lab_status').textContent = `${LKEY[k].replace('_', ' ')} (${LROLE}) at ${t.toFixed(2)} s added - not saved yet`; }
+  else if (k === 'b' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); last.target = 'body'; renderLabels(); }
+  else if (k === 'delete' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); LABELS.splice(LABELS.indexOf(last), 1); renderLabels(); }
+}
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
-  const k = e.key.toLowerCase();
-  if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); return; }
-  if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l'); }
-  else if (k === 'b' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); last.target = 'body'; renderLabels(); }
-  else if (e.key === 'Delete' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); LABELS.splice(LABELS.indexOf(last), 1); renderLabels(); }
+  labelKey(e.key.toLowerCase());
 });
+document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
+const setPlay = on => { playing = on; $('#play').textContent = on ? '❚❚ Pause' : '▶ Play'; $('#lab_play').textContent = on ? '❚❚ Pause' : '▶ Play ¼×'; };
+$('#lab_play').onclick = () => { if (!playing){ speed = 0.25; document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x.dataset.speed === '0.25')); } setPlay(!playing); $('#lab_play').blur(); };
+$('#lab_vid').onclick = () => $('#lab_play').click();
+$('#lab_back').onclick = () => { setPlay(false); seek(t - 1 / data.fps); };
+$('#lab_fwd').onclick = () => { setPlay(false); seek(t + 1 / data.fps); };
 $('#lab_save').onclick = async () => {
   try { const r = await fetch(`/api/labels/${labelClip}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: LABELS }) });
-    $('#lab_status').textContent = r.ok ? `saved ${LABELS.length} labels` : 'save failed (open the viewer through the app)'; }
+    $('#lab_status').textContent = !r.ok ? 'save failed (open the viewer through the app)'
+      : LABELS.length ? `saved ${LABELS.length} labels` : 'nothing to save yet: play the video and click a punch button at full extension'; }
   catch { $('#lab_status').textContent = 'save failed (open the viewer through the app) - use Download JSON'; }
 };
 $('#lab_dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ clip: labelClip, labels: LABELS }, null, 1)], { type: 'application/json' })); a.download = `labels_${labelClip}.json`; a.click(); };
@@ -604,7 +620,7 @@ function setCam(mode){
 }
 
 $('#slider').oninput = e => { playing=false; $('#play').textContent='▶ Play'; seek(+e.target.value); };
-$('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; };
+$('#play').onclick = () => setPlay(!playing);
 $('#prev').onclick = () => seek(t - 1/data.fps); $('#next').onclick = () => seek(t + 1/data.fps);
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(t); });
 $('#trailparts').innerHTML = Object.entries(TPARTS).map(([k, v]) => `<label><input type="checkbox" data-part="${k}" ${D.trails[k] ? 'checked' : ''}> ${v[0]}</label>`).join('');

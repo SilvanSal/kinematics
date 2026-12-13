@@ -151,7 +151,7 @@ def repair_person(sk, bad):
     done = {}
     for k, v in list(sk.items()):
         if isinstance(v, np.ndarray) and v.ndim >= 1 and len(v) == n and np.issubdtype(v.dtype, np.floating) \
-                and k not in ("frames", "shape", "scale", "floor_rot", "px_to_m", "qa_flag"):
+                and k not in ("frames", "shape", "scale", "floor_rot", "px_to_m", "qa_flag", "occluded", "contacts"):
             if id(v) in done:                      # aliases (e.g. xyz is kp3d) stay aliases
                 sk[k] = done[id(v)]
                 continue

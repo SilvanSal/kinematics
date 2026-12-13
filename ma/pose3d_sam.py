@@ -34,7 +34,7 @@ def load(repo="facebook/sam-3d-body-dinov3"):
 
 
 def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=10, refine=True,
-        static_camera=False, size=None, raw_cache=None, height_m=None, contacts=None):
+        static_camera=False, size=None, raw_cache=None, height_m=None, contacts=None, cam_motion=None):
     import pickle
     from . import landmarks as LM
     if raw_cache is not None and raw_cache.exists():          # raw SAM outputs from an earlier run
@@ -88,24 +88,49 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
     raws = {tid: {k: np.array(v) for k, v in raw[tid].items()} for tid in track_ids}
     if raw_cache is not None:
         raw_cache.write_bytes(pickle.dumps(raws))
-    return _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m, contacts)
+    return _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m, contacts, cam_motion)
 
 
-def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m=None, contacts=None):
+def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m=None, contacts=None,
+          cam_motion=None):
     lookup = {tid: {int(f): i for i, f in enumerate(tracks[tid]["frames"])} for tid in track_ids}
     if refine:
         from . import refine as RF
+        from . import occlusion as OC
+        cam_poses = None
+        if cam_motion is not None and not static_camera:     # measured pan/tilt/zoom -> feet held still in 3D
+            from . import camcomp
+            foc = float(np.median(np.concatenate([np.ravel(raws[t]["focal"]) for t in track_ids])))
+            A_ = camcomp.accumulate(cam_motion["T"], cam_motion["n"], cam_motion.get("shots"))
+            cam_poses = camcomp.camera_poses(A_, cam_motion["w"], cam_motion["h"], focal=foc)
         for tid in track_ids:
             lk = lookup[tid]
             kp2d = np.stack([tracks[tid]["kp"][lk[int(f)]] for f in raws[tid]["frames"]])
+            # hidden frames (referee / other fighter in front, re-joined gap): SAM pose replaced by interpolation,
+            # their 2D keypoints ignored -> the optimiser fills in a plausible motion instead of a wrong pose
+            occ = OC.detect(tracks, tid, raws[tid]["frames"])
+            raws[tid] = {k_: (np.array(v_, copy=True) if isinstance(v_, np.ndarray) else v_) for k_, v_ in raws[tid].items()}
+            n_fill = OC.fill(raws[tid], occ, fps=fps)
+            kp2d = kp2d.copy()
+            kp2d[occ, :, 2] = 0.0
+            raws[tid]["occluded"] = occ
+            if occ.any():
+                print(f"      hidden frames ({tid}): {occ.sum()} ({occ.mean():.0%}), interpolated {n_fill}")
             h = height_m.get(tid) if isinstance(height_m, dict) else None
             con = None
             if contacts and tid in contacts:
                 cc = np.array([contacts[tid].get(int(f), (False, False)) for f in raws[tid]["frames"]])
                 con = {"l": cc[:, 0], "r": cc[:, 1]}
+            cref = None
+            if cam_poses is not None:
+                fr_ = np.asarray(raws[tid]["frames"]).astype(int)
+                cref = {"R": cam_poses[1][fr_], "zoom": cam_poses[0][fr_]}
             raws[tid] = RF.refine(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size, height_m=h,
-                                  contacts=con)
+                                  contacts=con, cam_ref=cref)
     out = {tid: _finalise(raws[tid], fps, smooth=not refine) for tid in track_ids}
+    for tid in track_ids:
+        if raws[tid].get("occluded") is not None:
+            out[tid]["occluded"] = np.asarray(raws[tid]["occluded"], bool)
     for r in out.values():
         r["marker_names"] = lm_names
     return out
@@ -143,7 +168,12 @@ def _finalise(r, fps, smooth=True):
                 joints_cam=r["joints"] + r["cam_t"][:, None, :],
                 joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
                 shape=np.median(r["shape"], axis=0), scale=np.median(r["scale"], axis=0), floor_rot=R,
-                cam_t=r["cam_t"], focal=r["focal"])
+                cam_t=r["cam_t"], focal=r["focal"],
+                # body parameters for the joint two-fighter fit (ma/jointfit.py), camera frame of each video frame
+                fit=dict(global_rot=np.asarray(r["global_rot"]), body_pose=np.asarray(r["body_pose"]),
+                         hand_pose=np.asarray(r["hand_pose"]), shape=np.median(r["shape"], axis=0),
+                         scale=np.median(r["scale"], axis=0), cam_t=np.array(r["cam_t"], copy=True),
+                         height_k=float(r.get("refine_log", {}).get("height_scale", {}).get("k", 1.0))))
 
 
 def _floor_rotation(pts):

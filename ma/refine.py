@@ -68,7 +68,7 @@ def _runs(mask, min_len=3, bridge=2):
 
 
 def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150, lr=0.03, log=True,
-           w=None, chunk=None, height_m=None, contacts=None):
+           w=None, chunk=None, height_m=None, contacts=None, cam_ref=None):
     """r: raw SAM arrays of one person (frames, global_rot, body_pose, hand_pose, shape, scale, cam_t, focal, ...).
     kp2d: (N,17,3) YOLO keypoints (pixels + confidence) for the same frames. size: (width, height) of the video."""
     import roma
@@ -101,6 +101,23 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
 
     if contacts is None:                                 # fallback: 3D-based detection
         contacts = detect_contacts(r["kp3d"] + r["cam_t"][:, None], fps)
+    # moving camera with measured pan/zoom (cam_ref: per frame R = frame camera -> reference camera, zoom):
+    # feet are held still in the REFERENCE camera, exactly like a static camera. Which foot is planted:
+    # image contacts OR "the lower foot, moving slowly" (a boxer almost always stands on one foot).
+    if cam_ref is not None:
+        Rref = T(np.asarray(cam_ref["R"]))
+        zoomt = T(np.asarray(cam_ref["zoom"])).reshape(N, 1)
+        X0 = r["kp3d"] + r["cam_t"][:, None]
+        X0 = X0 + np.stack([np.zeros(N), np.zeros(N), r["cam_t"][:, 2] * (np.asarray(cam_ref["zoom"]) - 1)], 1)[:, None]
+        X0 = np.einsum("nij,nkj->nki", np.asarray(cam_ref["R"]), X0)
+        from scipy.signal import savgol_filter
+        ft0 = {q: X0[:, FEET[q]].mean(1) for q in "lr"}
+        sp = {q: np.linalg.norm(np.gradient(savgol_filter(ft0[q], min(max(5, int(0.2 * fps) | 1), N - (1 - N % 2)), 2, axis=0), axis=0), axis=1) * fps
+              if N >= 7 else np.zeros(N) for q in "lr"}
+        lower_l = ft0["l"][:, 1] >= ft0["r"][:, 1]             # camera y points down: larger y = lower
+        guess = {"l": lower_l & (sp["l"] < 0.8), "r": (~lower_l) & (sp["r"] < 0.8)}
+        contacts = {q: np.asarray(contacts[q], bool) | guess[q] for q in "lr"}
+        static_camera = True                                 # same planted-foot terms, in the reference frame
     runs = {s: _runs(contacts[s]) for s in "lr"}
     both = _runs(contacts["l"] & contacts["r"])
 
@@ -148,9 +165,14 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
         lc = torch.zeros((), device=dev)
         lplant = torch.zeros((), device=dev)
         if static_camera:
+            if cam_ref is not None:                          # into the reference camera (undo pan/tilt/zoom)
+                kpw = kp + torch.cat([torch.zeros_like(trans[:, :2]), trans[:, 2:3] * (zoomt - 1)], 1)[:, None]
+                kpw = torch.einsum("nij,nkj->nki", Rref, kpw)
+            else:
+                kpw = kp
             for s in "lr":
                 for a, b in runs[s]:
-                    ft = kp[a:b, FEET[s]]
+                    ft = kpw[a:b, FEET[s]]
                     lc = lc + (ft - ft.mean(0, keepdim=True)).pow(2).sum(-1).mean()
                     # planted foot velocity in physical units (m/s): must be ~0
                     lplant = lplant + ((ft[1:] - ft[:-1]) * fps).pow(2).sum(-1).mean()
