@@ -85,7 +85,7 @@
     </div>
     <div id="pane_a" style="display:none"></div>
     <div id="pane_v">
-    <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
+    <p class="muted">Drag to rotate · scroll to zoom · <b>move</b>: right-drag or Shift+drag, <b>W/A/S/D</b> (Q/E down/up), or <b>double-click</b> a spot to centre on it. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
     <h2>Display</h2>
     <div id="display" class="disp">
       <label>Body <select id="d_body"><option value="solid">solid</option><option value="xray">x-ray</option><option value="hidden">hidden</option></select></label>
@@ -127,6 +127,28 @@ host.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111418);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100); camera.position.set(3, 1.6, 3.6);
 const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0, 1.0, 0); controls.enableDamping = true;
+controls.screenSpacePanning = true;
+// move the view: double-click a spot (floor or body) to centre on it; W/A/S/D (+ Q/E up/down) to shift
+renderer.domElement.addEventListener('dblclick', e => {
+  const r = renderer.domElement.getBoundingClientRect();
+  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(scene.children, true).find(h => h.object.visible);
+  let p = hit?.point;
+  if (!p){ const t0 = -ray.ray.origin.y / ray.ray.direction.y; if (t0 > 0) p = ray.ray.origin.clone().addScaledVector(ray.ray.direction, t0); }
+  if (!p) return;
+  const d = p.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); controls.update();
+});
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey) return;
+  const k = e.key.toLowerCase(); if (!'wasdqe'.includes(k) || k.length !== 1) return;
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const step = 0.25, d = new THREE.Vector3();
+  if (k === 'w') d.addScaledVector(fwd, step); if (k === 's') d.addScaledVector(fwd, -step);
+  if (k === 'd') d.addScaledVector(right, step); if (k === 'a') d.addScaledVector(right, -step);
+  if (k === 'e') d.y += step; if (k === 'q') d.y -= step;
+  controls.target.add(d); camera.position.add(d); controls.update();
+});
 scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa3ad, 1.5));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2.5, 6, 3.5); sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 4; Object.assign(sun.shadow.camera, {left:-4,right:4,top:4,bottom:-4}); scene.add(sun);
