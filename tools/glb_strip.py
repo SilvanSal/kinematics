@@ -39,8 +39,27 @@ def strip(src, dst, drop=("COLOR_0",)):
                 pr["attributes"].pop(a, None)
             pr.get("extras", {}).pop("targetNames", None)
         m.get("extras", {}).pop("targetNames", None)
+    import numpy as np
+    ACC = {5126: np.float32}
+    NC = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}
+
+    def acc_data(i):
+        a = j["accessors"][i]
+        bv = j["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(binc, ACC[a["componentType"]], a["count"] * NC[a["type"]], off).reshape(a["count"], -1)
     for an in j.get("animations", []):
-        keep = [c for c in an["channels"] if c["target"].get("path") != "weights"]
+        keep = []
+        for c in an["channels"]:
+            path = c["target"].get("path")
+            if path == "weights":
+                continue
+            out = acc_data(an["samplers"][c["sampler"]]["output"])
+            tol = {"translation": 5e-4, "scale": 1e-4}.get(path, 1e-6)        # 0.5 mm / 0.01 %
+            if len(out) > 1 and np.abs(out - out[0]).max() < tol:      # ~constant -> node default, drop channel
+                j["nodes"][c["target"]["node"]][path] = [float(x) for x in out[0]]
+                continue
+            keep.append(c)
         used = {c["sampler"] for c in keep}
         remap = {old: new for new, old in enumerate(sorted(used))}
         an["samplers"] = [an["samplers"][i] for i in sorted(used)]

@@ -25,7 +25,44 @@ def export_glb(person_sk, out_path, fps, lod=3):
     if r.returncode:
         raise RuntimeError(r.stderr[-2000:])
     print("      " + r.stdout.strip())
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    from glb_strip import strip
+    size = strip(out_path, out_path)
+    print(f"      stripped glb: {size / 1e6:.2f} MB")
     return out_path
+
+
+def align_glb(glb_path, person_sk):
+    """Per-frame similarity transform glb-space -> our world space, fitted on the main body joints
+    (SAM keeps the global orientation outside the exported MHR parameters). Residual ~1 mm."""
+    import sys
+    from scipy.spatial.transform import Rotation
+    sys.path.insert(0, str(ROOT / "tools"))
+    from glb_fk import joint_positions_all
+    names, G = joint_positions_all(glb_path)
+    skip = ("pinky", "ring", "middle", "index", "thumb", "tongue", "teeth", "jaw", "eye", "_null", "proc", "body_world")
+    body = [i for i, n in enumerate(names) if not any(k in n for k in skip)]
+    W = person_sk["joints"]
+    qs, ts, ss, errs = [], [], [], []
+    for i in range(min(len(G), len(W))):
+        A, B = G[i, body], W[i, body]
+        ma, mb = A.mean(0), B.mean(0)
+        U, S, Vt = np.linalg.svd((B - mb).T @ (A - ma))
+        D = np.eye(3)
+        D[2, 2] = np.sign(np.linalg.det(U @ Vt))
+        R = U @ D @ Vt
+        s = (S * np.diag(D)).sum() / ((A - ma) ** 2).sum()
+        tr = mb - s * R @ ma
+        errs.append(np.median(np.linalg.norm((s * (R @ A.T)).T + tr - B, axis=1)))
+        q = Rotation.from_matrix(R).as_quat()               # x y z w
+        if qs and np.dot(q, qs[-1]) < 0:
+            q = -q                                          # keep quaternion sign continuous for slerp
+        qs.append(q)
+        ts.append(tr)
+        ss.append(s)
+    print(f"      mesh-to-keypoints alignment: median residual {np.median(errs) * 1000:.1f} mm")
+    return {"q": np.round(qs, 5).tolist(), "t": np.round(ts, 4).tolist(), "s": np.round(ss, 4).tolist()}
 
 
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
@@ -47,15 +84,36 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         if glbs and tid in glbs:
             g = glbs[tid]
             p["glb_b64"] = base64.b64encode(Path(g["path"]).read_bytes()).decode()
-            if "align" in g:
-                p["align"] = g["align"]
+            p["align"] = g.get("align") or align_glb(g["path"], s)
         people.append(p)
-    data = {"version": 2, "fps": fps, "backend": backend, "kp_names": kp_names, "people": people,
+    # centre the scene on the athlete's average floor position (ring centre); shift everything consistently
+    ath = next((p for p in people if p["role"] == "athlete"), people[0])
+    K = {n: i for i, n in enumerate(kp_names)}
+    hips = np.array(ath["kp3d"])[:, [K["l_hip"], K["r_hip"]]].mean(1)
+    cx, cz = float(np.median(hips[:, 0])), float(np.median(hips[:, 2]))
+    for p in people:
+        k = np.array(p["kp3d"])
+        k[..., 0] -= cx
+        k[..., 2] -= cz
+        p["kp3d"] = np.round(k, 3).tolist()
+        if p.get("align"):
+            a = np.array(p["align"]["t"])
+            a[:, 0] -= cx
+            a[:, 2] -= cz
+            p["align"]["t"] = np.round(a, 4).tolist()
+        for fp in p.get("footprints", []):
+            fp["pos"] = [round(fp["pos"][0] - cx, 3), round(fp["pos"][1] - cz, 3)]
+    data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
+    if glbs:
+        lm = ROOT / "models" / "mhr" / "landmarks_lod3.json"
+        if lm.exists():
+            data["landmark_vertices"] = {k: v["vertex"] for k, v in json.loads(lm.read_text(encoding="utf-8")).items()}
     if calib:
         c = next(iter(calib.values()))
         data["camera"] = {k: c[k] for k in ("camera_pos", "camera_dir", "camera_height_m", "camera_pitch_deg",
                                              "hfov_deg", "fov_source")}
+        data["camera"]["camera_pos"] = [c["camera_pos"][0] - cx, c["camera_pos"][1], c["camera_pos"][2] - cz]
     vdir = ROOT / "viewer" / "data"
     vdir.mkdir(parents=True, exist_ok=True)
     (vdir / f"{vp.stem}.json").write_text(json.dumps(data), encoding="utf-8")

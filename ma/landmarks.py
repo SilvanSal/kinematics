@@ -119,9 +119,21 @@ def load():
     return json.loads(OUT.read_text(encoding="utf-8"))
 
 
+def for_lod(lod, table1, glb=None):
+    """Same landmarks on another LOD's topology: nearest vertex to the LOD1 landmark on the MEAN body.
+    Vertex indices are shape-independent (all MHR bodies share the topology), so this is computed once."""
+    glb = glb or ROOT / "out" / f"mhr_rest_lod{lod}_s.glb"
+    V, _, _ = rest_mesh(glb)
+    return {k: dict(vertex=int(np.argmin(((V - np.array(v["rest"])) ** 2).sum(1))), rest=v["rest"]) for k, v in table1.items()}
+
+
 if __name__ == "__main__":
     res = compute()
     OUT.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    for lod in (2, 3):
+        p = ROOT / "out" / f"mhr_rest_lod{lod}_s.glb"
+        if p.exists():
+            (OUT.parent / f"landmarks_lod{lod}.json").write_text(json.dumps(for_lod(lod, res), indent=1), encoding="utf-8")
     print(f"{len(res)} landmarks -> {OUT}")
     for k, v in res.items():
         print(f"  {k:18s} vertex {v['vertex']:6d}  rest {v['rest']}")

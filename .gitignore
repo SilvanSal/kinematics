@@ -10,7 +10,7 @@ videos/
 models/*
 !models/mhr/
 models/mhr/*
-!models/mhr/landmarks_lod1.json
+!models/mhr/landmarks_lod*.json
 !models/mhr/param_names.json
 out/
 data/*.db

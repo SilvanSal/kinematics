@@ -26,6 +26,46 @@ def _bundle(html):
     return html.replace(m.group(0), "<script>" + js.replace("</script", "<\\/script") + "</script>")
 
 
+def excerpt(clip, a, b, lod=3):
+    """Cut frames [a, b) (indices into the athlete's frame list) into a new viewer clip '<clip>_<a>-<b>',
+    re-exporting the rigged body for just that range (small enough for the in-app browser)."""
+    import base64
+    import pickle
+    import numpy as np
+    from . import viewer_data as VD
+    d = json.loads((ROOT / "viewer" / "data" / f"{clip}.json").read_text(encoding="utf-8"))
+    name = f"{clip}_{a}-{b}"
+    for i, p in enumerate(d["people"]):
+        fr = p["frames"][a:b]
+        f0, f1 = fr[0], fr[-1]
+        p["frames"], p["kp3d"] = fr, p["kp3d"][a:b]
+        p["events"] = [e for e in p["events"] if f0 <= e["frame_start"] and e["frame_end"] <= f1]
+        p["combos"] = [c for c in p["combos"] if f0 / d["fps"] <= c["t_start"] and c["t_end"] <= f1 / d["fps"]]
+        if p.get("footprints"):
+            p["footprints"] = [x for x in p["footprints"] if f0 <= x["frame0"] and x["frame1"] <= f1]
+        if "glb_b64" in p:
+            role = p["role"]
+            npz = ROOT / "out" / clip / f"body_{role}.npz"
+            z = np.load(npz)
+            sub = ROOT / "out" / name / f"body_{role}.npz"
+            sub.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(sub, model_parameters=z["model_parameters"][a:b], identity_coeffs=z["identity_coeffs"])
+            cache = sorted((ROOT / "out" / clip).glob("cache_3d_sam3d_*.pkl"))[0]
+            sk = pickle.loads(cache.read_bytes())
+            s = next(v for v in sk.values() if list(v["frames"][a:b]) == fr)
+            glb = VD.export_glb({"mhr_params": z["model_parameters"][a:b], "shape": z["identity_coeffs"]},
+                                sub.with_suffix(".glb"), d["fps"], lod=lod)
+            p["glb_b64"] = base64.b64encode(glb.read_bytes()).decode()
+            p["align"] = VD.align_glb(glb, {"joints": s["joints"][a:b]})
+            off = d.get("scene_offset", [0, 0, 0])            # same centring as the full clip
+            p["align"]["t"] = [[x + off[0], y + off[1], z + off[2]] for x, y, z in p["align"]["t"]]
+    lmf = ROOT / "models" / "mhr" / f"landmarks_lod{lod}.json"
+    if lmf.exists():
+        d["landmark_vertices"] = {k: v["vertex"] for k, v in json.loads(lmf.read_text(encoding="utf-8")).items()}
+    (ROOT / "viewer" / "data" / f"{name}.json").write_text(json.dumps(d), encoding="utf-8")
+    return name
+
+
 def build(clip, sport="boxing"):
     html = (ROOT / "viewer" / "index.html").read_text(encoding="utf-8")
     data = (ROOT / "viewer" / "data" / f"{clip}.json").read_text(encoding="utf-8")
@@ -46,5 +86,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("clip")
     ap.add_argument("--sport", default="boxing")
+    ap.add_argument("--range", default=None, help="frame range a:b for a short excerpt")
+    ap.add_argument("--lod", type=int, default=3, help="body mesh detail for the excerpt (0 = finest, 6 = coarsest)")
     a = ap.parse_args()
-    print(build(a.clip, a.sport))
+    clip = a.clip
+    if a.range:
+        lo, hi = map(int, a.range.split(":"))
+        clip = excerpt(clip, lo, hi, a.lod)
+    print(build(clip, a.sport))
