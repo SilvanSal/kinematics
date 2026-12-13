@@ -233,6 +233,13 @@ def main():
             _RG.separate(sk, list(roles), fps)
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
+    # knockdowns: any body part other than the feet on the canvas (or going down out of sight)
+    if args.backend == "sam3d":
+        from . import knockdown as KD, pose3d_sam as _psn
+        for tid, role in roles.items():
+            sk[tid]["knockdowns"] = KD.detect(sk[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps, sk[tid]["frames"])
+            for e_ in sk[tid]["knockdowns"]:
+                print(f"      KNOCKDOWN? {role} at {e_['t_start']:.2f} s: {', '.join(e_['parts'])}")
     # overlay for the Labels tab: final 3D drawn onto the video from the solved TV camera
     if cam_ is not None:
         from . import chaincheck as _CC
