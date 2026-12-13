@@ -16,6 +16,27 @@ from scipy.spatial.transform import Rotation, RotationSpline
 from glb_strip import read_glb, write_glb
 
 
+def one_euro(x, fps, min_cutoff=1.5, beta=0.6, d_cutoff=1.0):
+    """Adaptive low-pass (Casiez et al. 2012): strong smoothing when slow, little when fast (keeps punch peaks).
+    Run forward and backward and averaged -> no lag. x: (N, D)."""
+    def run(sig):
+        te = 1.0 / fps
+        alpha = lambda fc: 1.0 / (1.0 + 1.0 / (2 * np.pi * fc * te))
+        out = np.empty_like(sig)
+        x_hat, dx_hat = sig[0].copy(), np.zeros(sig.shape[1])
+        out[0] = x_hat
+        for i in range(1, len(sig)):
+            dx = (sig[i] - x_hat) * fps
+            a_d = alpha(d_cutoff)
+            dx_hat = a_d * dx + (1 - a_d) * dx_hat
+            fc = min_cutoff + beta * np.linalg.norm(dx_hat)
+            a = alpha(fc)
+            x_hat = a * sig[i] + (1 - a) * x_hat
+            out[i] = x_hat
+        return out
+    return 0.5 * (run(x) + run(x[::-1])[::-1])
+
+
 def _acc(j, binc, i):
     a = j["accessors"][i]
     bv = j["bufferViews"][a["bufferView"]]
@@ -24,7 +45,7 @@ def _acc(j, binc, i):
     return np.frombuffer(binc, np.float32, a["count"] * nc, off).reshape(a["count"], nc).astype(float)
 
 
-def smooth_resample(src, dst, factor=3, window=5, order=3):
+def smooth_resample(src, dst, factor=3, window=5, order=3, fps=None):
     j, binc = read_glb(src)
     binc = bytearray(binc)
     an = j["animations"][0]
@@ -60,16 +81,18 @@ def smooth_resample(src, dst, factor=3, window=5, order=3):
             for i in range(1, len(q)):
                 if np.dot(q[i], q[i - 1]) < 0:
                     q[i] = -q[i]
-            if w >= 5:
+            if fps:
+                q = one_euro(q, fps, min_cutoff=1.5, beta=0.6)     # adaptive: quiet when slow, sharp when fast
+            elif w >= 5:
                 q = savgol_filter(q, w, min(order, w - 1), axis=0)
-                q /= np.linalg.norm(q, axis=1, keepdims=True)
+            q /= np.linalg.norm(q, axis=1, keepdims=True)
             res = RotationSpline(t, Rotation.from_quat(q))(t_new).as_quat()
             for i in range(1, len(res)):
                 if np.dot(res[i], res[i - 1]) < 0:
                     res[i] = -res[i]
             typ = "VEC4"
         else:
-            v = savgol_filter(out, w, min(order, w - 1), axis=0) if w >= 5 else out
+            v = one_euro(out, fps, min_cutoff=1.0, beta=0.8) if fps else (savgol_filter(out, w, min(order, w - 1), axis=0) if w >= 5 else out)
             res = CubicSpline(t, v, axis=0)(t_new)
             typ = "VEC3"
         smp["output"] = add_accessor(res, typ)

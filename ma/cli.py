@@ -79,6 +79,18 @@ def main():
           f"({covered:.0%} of the clip usable)")
     if args.opponent:
         roles[order[args.opponent - 1]] = "opponent"
+    # ---- foot contact from IMAGE evidence (one signal for optimiser, foot locking, footprints)
+    from . import contact as CT
+    _mot = video.camera_motion(vp, shots)
+    _static = all(c.get("kind") in ("static", "near-static", "static-assumed") for c in _mot)
+    contacts = {}
+    for tid in roles:
+        trk = tracks[tid]
+        T_ = None if _static else CT.background_transforms(vp, trk["frames"], {int(f): [b] for f, b in zip(trk["frames"], trk["boxes"])})
+        con_, _ = CT.detect(trk["kp"], trk["frames"], trk["boxes"], fps, T_)
+        contacts[tid] = {int(f): (bool(con_["l"][i]), bool(con_["r"][i])) for i, f in enumerate(trk["frames"])}
+        print(f"      foot contact ({roles[tid]}, image-based{'' if _static else ', camera motion removed'}): "
+              f"left {con_['l'].mean():.0%} right {con_['r'].mean():.0%} of frames")
     cache3d = out / f"cache_3d_{args.backend}_{'_'.join(map(str, roles))}.pkl"
     if cache3d.exists():
         sk = pickle.loads(cache3d.read_bytes())
@@ -95,7 +107,8 @@ def main():
                              size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl",
                              height_m={t_: (args.height_m if r_ == "athlete" else
                                             fighter_info.get("opponent", {}).get("height_m"))
-                                       for t_, r_ in roles.items()})
+                                       for t_, r_ in roles.items()},
+                             contacts=contacts)
         sk = {}
         for tid, r in res.items():
             idx = {int(f): i for i, f in enumerate(tracks[tid]["frames"])}
@@ -106,6 +119,8 @@ def main():
         sk = pose3d.lift_tracks(vp, tracks, list(roles), fps)
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
+    for tid in roles:                                     # contacts aligned to the skeleton frames
+        sk[tid]["contacts"] = np.array([contacts[tid].get(int(f), (False, False)) for f in sk[tid]["frames"]])
     if args.backend == "sam3d":
         # moving camera: smooth the body translation afterwards (no foot pinning to protect);
         # static camera: the optimiser already smooths translation jointly with the planted-feet constraints

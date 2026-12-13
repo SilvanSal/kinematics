@@ -235,6 +235,7 @@ class Person {
     this.model = g.scene; this.root.add(g.scene);
     if (this.p.align?.matrix){ this.model.matrixAutoUpdate = false; this.model.matrix.fromArray(this.p.align.matrix); }
     if (g.animations.length){ this.mixer = new THREE.AnimationMixer(g.scene); const a = this.mixer.clipAction(g.animations[0]); a.play(); }
+    if (rig && this.mixer) this.buildMeshCache(g, rig);
     // realistic boxing gloves, oriented by the wrist bone's knuckle + thumb directions
     if (rig){ g.scene.updateMatrixWorld(true); const bones = {}; g.scene.traverse(o => { if (o.isBone) bones[o.name] = o; });
       for (const s of ['l','r']){ const w = bones[rig[`${s}_wrist`]], k = bones[`${s}_middle1`], th = bones[`${s}_thumb1`]; if (!w || !k) continue;
@@ -242,9 +243,56 @@ class Person {
         const tl = th ? w.worldToLocal(th.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(1, 0, 0);
         attachGlove(w, kl, tl, makeGlove()); } }
   }
+  buildMeshCache(g, rig){
+    // sample every animation keyframe once: bone positions + landmark skin vertices -> named points
+    let skinned = null; const bones = {}; g.scene.traverse(o => { if (o.isSkinnedMesh) skinned = o; if (o.isBone) bones[o.name] = o; });
+    const clip = g.animations[0]; let M = 0; clip.tracks.forEach(tr => { M = Math.max(M, tr.times.length); });
+    if (!skinned || M < 2) return;
+    const rate = (M - 1) / Math.max(1e-6, this.n - 1);           // animation keys per video frame
+    const BONE = { l_shoulder:'l_uparm', r_shoulder:'r_uparm', l_elbow:'l_lowarm', r_elbow:'r_lowarm', l_wrist:'l_wrist', r_wrist:'r_wrist',
+      l_fist:'l_middle1', r_fist:'r_middle1', l_hip:'l_upleg', r_hip:'r_upleg', l_knee:'l_lowleg', r_knee:'r_lowleg', l_ankle:'l_talocrural',
+      r_ankle:'r_talocrural', neck:'c_neck' };
+    const LV = data.landmark_vertices || {}, VERT = { l_heel:'l_heel', r_heel:'r_heel', l_big_toe:'l_toe_tip', r_big_toe:'r_toe_tip', nose:'forehead' };
+    const names = [], src = [];
+    for (const [k, b] of Object.entries(BONE)) if (bones[b]){ names.push(k); src.push(['b', bones[b]]); }
+    for (const [k, l] of Object.entries(VERT)) if (l in LV){ names.push(k); src.push(['v', LV[l]]); }
+    for (const [l, vi] of Object.entries(LV)){ names.push('m_' + l); src.push(['v', vi]); }
+    const P = [], v = new THREE.Vector3();
+    for (let k = 0; k < M; k++){
+      this.mixer.setTime(k / rate / this.fps); this.root.updateMatrixWorld(true); skinned.skeleton.update();
+      P.push(src.map(([kind, s]) => { if (kind === 'b'){ s.getWorldPosition(v); } else { skinned.getVertexPosition(s, v); skinned.localToWorld(v); } return [v.x, v.y, v.z]; }));
+    }
+    const idx = Object.fromEntries(names.map((n, i) => [n, i]));
+    // foot locking ON THE DISPLAYED BODY: while a foot is planted (image-based contacts), its sole stays fixed on
+    // the canvas; the whole body (mesh + points) is shifted by the same per-key offset -> no sliding, one system.
+    const con = this.p.contacts, off = Array.from({ length: M }, () => [0, 0]);
+    if (con && con.length){
+      const footPt = (k, s) => { const a = P[k][idx[s + '_heel']], b = P[k][idx[s + '_big_toe']]; return a && b ? [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2] : null; };
+      const planted = (k, s) => { const fr = Math.min(con.length - 1, Math.round(k / rate)); return !!con[fr][s === 'l' ? 0 : 1]; };
+      for (let k = 1; k < M; k++){
+        const cand = ['l', 'r'].filter(s => planted(k, s) && planted(k - 1, s));
+        off[k] = [off[k - 1][0], off[k - 1][1]];
+        if (cand.length){
+          // lock the foot that moves least (stance foot)
+          let best = null, bd = 1e9;
+          for (const s of cand){ const a = footPt(k - 1, s), b = footPt(k, s); if (!a || !b) continue; const d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (d < bd){ bd = d; best = [a[0] - b[0], a[1] - b[1]]; } }
+          if (best){ off[k][0] += best[0]; off[k][1] += best[1]; }
+        }
+      }
+      for (let k = 0; k < M; k++) for (const q of P[k]){ q[0] += off[k][0]; q[2] += off[k][1]; }
+    }
+    this.meshOff = { off, rate };
+    this.meshCache = { P, M, rate, idx };
+    for (const n of names) if (!(n in this.K)) this.K[n] = -1;     // make mesh-only points addressable
+  }
   fidx(time){ return Math.max(0, Math.min(this.n - 1, (time - this.t0) * this.fps)); }
   kp(name, f, out = new THREE.Vector3()){
-    // Catmull-Rom spline through the video frames: continuous velocity (no speed jumps at keyframes)
+    // 1) from the animated body itself (same motion as the mesh: one system, no drift/jiggle between them)
+    const mc = this.meshCache;
+    if (mc && name in mc.idx){ const u = f * mc.rate, a = Math.max(0, Math.min(mc.M - 1, Math.floor(u))), b = Math.min(mc.M - 1, a + 1), w = Math.max(0, Math.min(1, u - a));
+      const A = mc.P[a][mc.idx[name]], B = mc.P[b][mc.idx[name]];
+      return out.set(A[0] + (B[0] - A[0]) * w, A[1] + (B[1] - A[1]) * w, A[2] + (B[2] - A[2]) * w); }
+    // 2) fallback: Catmull-Rom spline through the analysis keypoints
     const i = this.K[name], n = this.n, a = Math.floor(f), w = f - a, c = k => this.p.kp3d[Math.max(0, Math.min(n - 1, k))][i];
     const P0 = c(a - 1), P1 = c(a), P2 = c(a + 1), P3 = c(a + 2), w2 = w * w, w3 = w2 * w;
     const cr = k => .5 * (2 * P1[k] + (-P0[k] + P2[k]) * w + (2 * P0[k] - 5 * P1[k] + 4 * P2[k] - P3[k]) * w2 + (-P0[k] + 3 * P1[k] - 3 * P2[k] + P3[k]) * w3);
@@ -253,6 +301,8 @@ class Person {
   update(time){
     const f = this.fidx(time);
     if (this.mixer) this.mixer.setTime(f / this.fps);          // glTF animation: three.js slerps joint rotations between keyframes
+    if (this.meshOff){ const mo = this.meshOff, u = f * mo.rate, a = Math.max(0, Math.min(mo.off.length - 1, Math.floor(u))), b = Math.min(mo.off.length - 1, a + 1), w = u - a;
+      this.root.position.set(mo.off[a][0] + (mo.off[b][0] - mo.off[a][0]) * w, 0, mo.off[a][1] + (mo.off[b][1] - mo.off[a][1]) * w); }
     const al = this.p.align;
     if (al?.t){ const a = Math.floor(f), b = Math.min(this.n-1, a+1), w = f - a, A = al.t[a], B = al.t[b];
       this.root.position.set(A[0]+(B[0]-A[0])*w, A[1]+(B[1]-A[1])*w, A[2]+(B[2]-A[2])*w);
@@ -514,6 +564,22 @@ window.__landmarks = () => { const out = []; scene.traverse(o => { if (o.isSkinn
 window.__verts = (x, y, w) => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh){ const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++){ const vx = P.getX(i), vy = P.getY(i); if (Math.abs(vx-x) < w && Math.abs(vy-y) < w) out.push(+P.getZ(i).toFixed(3)); } } }); return out.sort((a,b)=>a-b); };
 window.__display = o => { Object.assign(D, o); applyDisplay(); seek(t); };
 window.__tab = n => $(n === 'a' ? '#tab_a' : '#tab_v').click();
+window.__meshEval = () => {      // what is DISPLAYED: planted-foot slide + shake, from the mesh-derived cache
+  const ps = people.find(q => q.p.role === 'athlete'), mc = ps.meshCache; if (!mc) return 'no mesh cache';
+  const hz = ps.fps * mc.rate, con = ps.p.contacts, out = {};
+  for (const s of ['l', 'r']){ const sp = [];
+    for (let k = 1; k < mc.M; k++){ const fr = Math.min(con.length - 1, Math.round(k / mc.rate)); if (!con[fr][s === 'l' ? 0 : 1]) continue;
+      const a = mc.P[k - 1][mc.idx[s + '_ankle']], b = mc.P[k][mc.idx[s + '_ankle']]; sp.push(Math.hypot(b[0] - a[0], b[2] - a[2]) * hz * 100); }
+    sp.sort((x, y) => x - y); out['slide_' + s + '_median_cm_s'] = +sp[Math.floor(sp.length / 2)].toFixed(1); out['slide_' + s + '_p90_cm_s'] = +sp[Math.floor(sp.length * .9)].toFixed(1); }
+  // stance foot (the better-locked one) when at least one is planted
+  const st = []; for (let k = 1; k < mc.M; k++){ const fr = Math.min(con.length - 1, Math.round(k / mc.rate)); const c = [];
+    for (const s of ['l', 'r']) if (con[fr][s === 'l' ? 0 : 1]){ const a = mc.P[k - 1][mc.idx[s + '_ankle']], b = mc.P[k][mc.idx[s + '_ankle']]; c.push(Math.hypot(b[0] - a[0], b[2] - a[2]) * hz * 100); }
+    if (c.length) st.push(Math.min(...c)); }
+  st.sort((x, y) => x - y); out.stance_foot_median_cm_s = +st[Math.floor(st.length / 2)].toFixed(1); out.stance_foot_p90_cm_s = +st[Math.floor(st.length * .9)].toFixed(1);
+  const acc = []; for (let k = 2; k < mc.M; k++){ const a = mc.P[k - 2][mc.idx['l_hip']], b = mc.P[k - 1][mc.idx['l_hip']], c = mc.P[k][mc.idx['l_hip']];
+    acc.push(Math.hypot(c[0] - 2 * b[0] + a[0], c[1] - 2 * b[1] + a[1], c[2] - 2 * b[2] + a[2]) * hz * hz); }
+  acc.sort((x, y) => x - y); out.hip_jitter_m_s2 = +acc[Math.floor(acc.length / 2)].toFixed(1);
+  return out; };
 window.__ready = true;
 </script>
 </body>

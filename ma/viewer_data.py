@@ -65,7 +65,7 @@ def align_glb(glb_path, person_sk):
     return {"q": np.round(qs, 5).tolist(), "t": np.round(ts, 4).tolist(), "s": np.round(ss, 4).tolist()}
 
 
-def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6):
+def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6, contacts=None):
     """Per-frame horizontal correction (N, 2) [dx, dz] that keeps planted feet fixed on the floor."""
     from scipy.signal import savgol_filter
     n = len(k)
@@ -87,6 +87,8 @@ def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6):
                 if i - start < 3:
                     out[start:i] = False
                 start = None
+        if contacts is not None and len(contacts) == n:      # image-based contacts (preferred)
+            out = contacts[:, 0 if s == "l" else 1].astype(bool)
         feet[s], planted[s] = f[:, [0, 2]], out
         planted[s + "_v"] = rel_v
     corr = np.zeros((n, 2))
@@ -114,7 +116,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         xyz = s["xyz"] + s.get("root", np.zeros((len(s["xyz"]), 3)))[:, None, :]
         if mnames:
             xyz = np.concatenate([xyz, s["markers"]], axis=1)
-        p = dict(role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
+        p = dict(_contacts=s.get("contacts"),
+                 contacts=(np.asarray(s["contacts"]).astype(int).tolist() if s.get("contacts") is not None else None), role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
                  forward=meta[tid].get("forward"), kp3d=np.round(xyz, 3).tolist(),
                  events=[{**{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
                                                 "frame_end", "confidence")},
@@ -158,7 +161,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         # footstep odometry (no sliding): while a foot is planted it must stay on its spot; the body is shifted
         # horizontally each frame by the planted foot's apparent motion (both planted: average). Removes camera
         # pans and depth wobble; travel through the room then only comes from steps.
-        dxz = footstep_odometry(k, K0, fps)
+        dxz = footstep_odometry(k, K0, fps, contacts=p.pop('_contacts', None))
         k[..., 0] += dxz[:, 0][:, None]
         k[..., 2] += dxz[:, 1][:, None]
         p["kp3d"] = np.round(k, 3).tolist()
@@ -168,6 +171,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             a += corr[:len(a)]
             p["align"]["t"] = a.tolist()
         p["grounded"] = True
+        if p.get("_contacts") is not None:
+            p.pop("_contacts")
         p["root_corr"] = np.round(corr, 4).tolist()
         print(f"      ground contact + footstep odometry ({p['role']}): vertical median {np.median(np.abs(dy)) * 100:.0f} cm,"
               f" horizontal correction range {np.ptp(dxz[:, 0]) * 100:.0f} x {np.ptp(dxz[:, 1]) * 100:.0f} cm")
@@ -201,10 +206,12 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p95, mx = bake(src, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
             print(f"      baked root motion into glb: root rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
             from glb_smooth import smooth_resample
-            size = smooth_resample(baked, baked, factor=display_upsample)
+            size = smooth_resample(baked, baked, factor=display_upsample, fps=fps)
             print(f"      display smoothing: x{display_upsample} spline keyframes, glb {size / 1e6:.2f} MB")
             p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
             p.pop("align")
+    for p in people:
+        p.pop("_contacts", None)
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:

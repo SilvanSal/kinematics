@@ -68,7 +68,7 @@ def _runs(mask, min_len=3, bridge=2):
 
 
 def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150, lr=0.03, log=True,
-           w=None, chunk=None, height_m=None):
+           w=None, chunk=None, height_m=None, contacts=None):
     """r: raw SAM arrays of one person (frames, global_rot, body_pose, hand_pose, shape, scale, cam_t, focal, ...).
     kp2d: (N,17,3) YOLO keypoints (pixels + confidence) for the same frames. size: (width, height) of the video."""
     import roma
@@ -99,7 +99,8 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
     trans = T(r["cam_t"]).clone().requires_grad_(True)
     opt = torch.optim.Adam([d_rot, d_pose, trans], lr=lr)
 
-    contacts = detect_contacts(r["kp3d"] + r["cam_t"][:, None], fps)
+    if contacts is None:                                 # fallback: 3D-based detection
+        contacts = detect_contacts(r["kp3d"] + r["cam_t"][:, None], fps)
     runs = {s: _runs(contacts[s]) for s in "lr"}
     both = _runs(contacts["l"] & contacts["r"])
 

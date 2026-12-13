@@ -44,41 +44,28 @@ def excerpt(clip, a, b, lod=3):
         p["combos"] = [c for c in p["combos"] if f0 / d["fps"] <= c["t_start"] and c["t_end"] <= f1 / d["fps"]]
         if p.get("footwork"):
             p["footwork"] = [e for e in p["footwork"] if f0 <= e["frame_start"] <= f1]
+        if p.get("contacts"):
+            p["contacts"] = p["contacts"][a:b]
         if p.get("qa"):
             p["qa"] = dict(p["qa"], flagged=[f for f in p["qa"]["flagged"] if f0 <= f <= f1],
                            repaired=[f for f in p["qa"]["repaired"] if f0 <= f <= f1])
         if p.get("footprints"):
             p["footprints"] = [x for x in p["footprints"] if f0 <= x["frame0"] and x["frame1"] <= f1]
         if "glb_b64" in p:
-            role = p["role"]
-            npz = ROOT / "out" / clip / f"body_{role}.npz"
-            z = np.load(npz)
-            sub = ROOT / "out" / name / f"body_{role}.npz"
-            sub.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(sub, model_parameters=z["model_parameters"][a:b], identity_coeffs=z["identity_coeffs"])
-            cache = sorted((ROOT / "out" / clip).glob("cache_3d_sam3d_*.pkl"))[0]
-            sk = pickle.loads(cache.read_bytes())
-            s = next(v for v in sk.values() if list(v["frames"][a:b]) == fr)
-            glb = VD.export_glb({"mhr_params": z["model_parameters"][a:b], "shape": z["identity_coeffs"]},
-                                sub.with_suffix(".glb"), d["fps"], lod=lod)
-            p["glb_b64"] = base64.b64encode(glb.read_bytes()).decode()
-            p["align"] = VD.align_glb(glb, {"joints": s["joints"][a:b]})
-            off = d.get("scene_offset", [0, 0, 0])            # same centring + ground contact as the full clip
-            rc = (full_corr or [[0.0, 0.0, 0.0]] * (b + 1))[a:b]
-            p["align"]["t"] = [[x + off[0] + c[0], y + off[1] + c[1], z + off[2] + c[2]]
-                               for (x, y, z), c in zip(p["align"]["t"], rc)]
+            # cut the FINISHED animation of the full clip (identical motion, no recomputation)
             import sys
+            import tempfile
             sys.path.insert(0, str(ROOT / "tools"))
-            from glb_bake_root import bake
-            baked = glb.with_name(glb.stem + "_baked.glb")
-            p95, mx = bake(glb, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
-            print(f"      baked root motion: rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
-            from glb_smooth import smooth_resample
-            smooth_resample(baked, baked, factor=2)
-            p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
-            p.pop("align")
+            from glb_slice import slice_glb
+            src = Path(tempfile.mktemp(suffix=".glb"))
+            src.write_bytes(base64.b64decode(p["glb_b64"]))
+            sub = ROOT / "out" / name / f"body_{p['role']}.glb"
+            sub.parent.mkdir(parents=True, exist_ok=True)
+            slice_glb(src, sub, a / d["fps"], (b - 1) / d["fps"])
+            src.unlink()
+            p["glb_b64"] = base64.b64encode(sub.read_bytes()).decode()
             p.pop("root_corr", None)
-    lmf = ROOT / "models" / "mhr" / f"landmarks_lod{lod}.json"
+    lmf = ROOT / "models" / "mhr" / "landmarks_lod3.json"          # same mesh detail as the full clip
     if lmf.exists():
         d["landmark_vertices"] = {k: v["vertex"] for k, v in json.loads(lmf.read_text(encoding="utf-8")).items()}
     (ROOT / "viewer" / "data" / f"{name}.json").write_text(json.dumps(d), encoding="utf-8")

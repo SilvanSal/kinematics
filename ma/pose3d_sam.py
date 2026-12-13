@@ -34,7 +34,7 @@ def load(repo="facebook/sam-3d-body-dinov3"):
 
 
 def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=50, refine=True,
-        static_camera=False, size=None, raw_cache=None, height_m=None):
+        static_camera=False, size=None, raw_cache=None, height_m=None, contacts=None):
     import pickle
     from . import landmarks as LM
     if raw_cache is not None and raw_cache.exists():          # raw SAM outputs from an earlier run
@@ -42,7 +42,7 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
         lm_table = LM.load()
         lm_idx = np.array([lm_table[k]["vertex"] for k in lm_table])
         est = estimator or (load() if refine else None)
-        return _post(raws, tracks, track_ids, fps, est, lm_idx, list(lm_table), refine, static_camera, size, height_m)
+        return _post(raws, tracks, track_ids, fps, est, lm_idx, list(lm_table), refine, static_camera, size, height_m, contacts)
     est = estimator or load()
     lm_table = LM.load()                                  # virtual markers: landmark -> LOD1 vertex index
     lm_names = list(lm_table)
@@ -84,10 +84,10 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
     raws = {tid: {k: np.array(v) for k, v in raw[tid].items()} for tid in track_ids}
     if raw_cache is not None:
         raw_cache.write_bytes(pickle.dumps(raws))
-    return _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m)
+    return _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m, contacts)
 
 
-def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m=None):
+def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size, height_m=None, contacts=None):
     lookup = {tid: {int(f): i for i, f in enumerate(tracks[tid]["frames"])} for tid in track_ids}
     if refine:
         from . import refine as RF
@@ -95,7 +95,12 @@ def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_ca
             lk = lookup[tid]
             kp2d = np.stack([tracks[tid]["kp"][lk[int(f)]] for f in raws[tid]["frames"]])
             h = height_m.get(tid) if isinstance(height_m, dict) else None
-            raws[tid] = RF.refine(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size, height_m=h)
+            con = None
+            if contacts and tid in contacts:
+                cc = np.array([contacts[tid].get(int(f), (False, False)) for f in raws[tid]["frames"]])
+                con = {"l": cc[:, 0], "r": cc[:, 1]}
+            raws[tid] = RF.refine(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size, height_m=h,
+                                  contacts=con)
     out = {tid: _finalise(raws[tid], fps, smooth=not refine) for tid in track_ids}
     for r in out.values():
         r["marker_names"] = lm_names
