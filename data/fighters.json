@@ -1,0 +1,29 @@
+{
+ "mike tyson": {
+  "name": "Mike Tyson",
+  "height_m": 1.778,
+  "reach_m": 1.803,
+  "stance": "orthodox",
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Mike_Tyson",
+  "ape_index": 1.014
+ },
+ "wladimir klitschko": {
+  "name": "Wladimir Klitschko",
+  "height_m": 1.98,
+  "reach_m": 2.06,
+  "stance": "orthodox",
+  "nickname": "Dr. Steelhammer",
+  "source": "https://en.wikipedia.org/wiki/Wladimir_Klitschko",
+  "ape_index": 1.04
+ },
+ "lennox lewis": {
+  "name": "Lennox Lewis",
+  "height_m": 1.956,
+  "reach_m": 2.134,
+  "stance": "orthodox",
+  "nickname": "The Lion",
+  "source": "https://en.wikipedia.org/wiki/Lennox_Lewis",
+  "ape_index": 1.091
+ }
+}

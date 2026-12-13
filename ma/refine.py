@@ -68,7 +68,7 @@ def _runs(mask, min_len=3, bridge=2):
 
 
 def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150, lr=0.03, log=True,
-           w=None, chunk=None):
+           w=None, chunk=None, height_m=None):
     """r: raw SAM arrays of one person (frames, global_rot, body_pose, hand_pose, shape, scale, cam_t, focal, ...).
     kp2d: (N,17,3) YOLO keypoints (pixels + confidence) for the same frames. size: (width, height) of the video."""
     import roma
@@ -179,6 +179,19 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
                scale=np.repeat(np.median(r["scale"], 0)[None], N, 0),
                refine_log=dict(history=hist, seconds=round(time.time() - t0, 1),
                                contacts={s: int(contacts[s].sum()) for s in "lr"}, static_camera=static_camera))
+    # known athlete height (fighter lookup / user profile): rescale body AND distance by the same factor k.
+    # Scaling around the camera keeps every 2D projection identical; only the metric size changes.
+    if height_m:
+        with torch.no_grad():
+            z = torch.zeros((1, 3), device=dev)
+            rest = head.mhr_forward(z, z, torch.zeros_like(pose0[:1]), hand[:1], scale[:1], shape[:1], expr[:1])[0][0]
+            h_rest = float(rest[:, 1].max() - rest[:, 1].min())
+        k = height_m / h_rest
+        for key in ("kp3d", "cam_t", "joints", "markers"):
+            out[key] = out[key] * k
+        out["refine_log"]["height_scale"] = dict(known_m=height_m, model_rest_m=round(h_rest, 3), k=round(k, 3))
+        if log:
+            print(f"      height: known {height_m:.2f} m, model {h_rest:.2f} m -> scale x{k:.3f}")
     if log:
         print(f"      refine done in {time.time() - t0:.0f}s (contacts l {contacts['l'].sum()}, r {contacts['r'].sum()})")
     return out

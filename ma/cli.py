@@ -31,10 +31,25 @@ def main():
                     help="static-camera calibration + foot locking (auto = only if the camera is static)")
     ap.add_argument("--focal-px", type=float, default=None, help="known focal length in pixels")
     ap.add_argument("--height-m", type=float, default=None, help="athlete's height (fixes the metric scale)")
+    ap.add_argument("--fighter", default=None, help="known fighter (athlete): height/reach/stance looked up")
+    ap.add_argument("--opponent-fighter", default=None, help="known fighter (opponent)")
     ap.add_argument("--no-refine", action="store_true", help="skip the per-clip optimisation of SAM's results")
     ap.add_argument("--source", default=None, help="original URL, stored instead of the video")
     args = ap.parse_args()
 
+    from . import fighters as FT
+    fighter_info = {}
+    for role_, nm in (("athlete", args.fighter), ("opponent", args.opponent_fighter)):
+        if nm:
+            info = FT.lookup(nm)
+            if info:
+                fighter_info[role_] = info
+                print(f"      fighter: {info['name']} height {info.get('height_m')} m reach {info.get('reach_m')} m "
+                      f"stance {info.get('stance')} ({info['source']})")
+    if "athlete" in fighter_info:
+        args.athlete_name = args.athlete_name or fighter_info["athlete"]["name"]
+        args.height_m = args.height_m or fighter_info["athlete"].get("height_m")
+        args.stance = args.stance or fighter_info["athlete"].get("stance")
     vp = Path(args.video)
     out = ROOT / "out" / vp.stem
     out.mkdir(parents=True, exist_ok=True)
@@ -72,7 +87,10 @@ def main():
         motion = video.camera_motion(vp, shots)
         static_cam = all(c.get("kind") in ("static", "near-static") for c in motion)
         res = pose3d_sam.run(vp, tracks, list(roles), fps, refine=not args.no_refine, static_camera=static_cam,
-                             size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl")
+                             size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl",
+                             height_m={t_: (args.height_m if r_ == "athlete" else
+                                            fighter_info.get("opponent", {}).get("height_m"))
+                                       for t_, r_ in roles.items()})
         sk = {}
         for tid, r in res.items():
             idx = {int(f): i for i, f in enumerate(tracks[tid]["frames"])}
@@ -170,8 +188,10 @@ def main():
     for tid, role in roles.items():
         aid = None
         if role == "athlete" and args.athlete_name:
-            con.execute("INSERT OR IGNORE INTO athletes(name, stance) VALUES(?,?)",
-                        (args.athlete_name, meta[tid].get("stance")))
+            fi = fighter_info.get("athlete", {})
+            con.execute("INSERT OR IGNORE INTO athletes(name, stance, height_m, reach_m) VALUES(?,?,?,?)",
+                        (args.athlete_name, meta[tid].get("stance"), fi.get("height_m") or args.height_m,
+                         fi.get("reach_m")))
             aid = con.execute("SELECT id FROM athletes WHERE name=?", (args.athlete_name,)).fetchone()[0]
         skf = out / f"skeleton_{role}.npz"
         kp_names = list(sk[tid]["J"]) if "J" in sk[tid] else pose3d.NAMES
