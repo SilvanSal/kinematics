@@ -33,14 +33,23 @@ def load(repo="facebook/sam-3d-body-dinov3"):
     return SAM3DBodyEstimator(model, cfg)
 
 
-def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=50):
+def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body", log_every=50, refine=True,
+        static_camera=False, size=None, raw_cache=None):
+    import pickle
     from . import landmarks as LM
+    if raw_cache is not None and raw_cache.exists():          # raw SAM outputs from an earlier run
+        raws = pickle.loads(raw_cache.read_bytes())
+        lm_table = LM.load()
+        lm_idx = np.array([lm_table[k]["vertex"] for k in lm_table])
+        est = estimator or (load() if refine else None)
+        return _post(raws, tracks, track_ids, fps, est, lm_idx, list(lm_table), refine, static_camera, size)
     est = estimator or load()
     lm_table = LM.load()                                  # virtual markers: landmark -> LOD1 vertex index
     lm_names = list(lm_table)
     lm_idx = np.array([lm_table[k]["vertex"] for k in lm_names])
     lookup = {tid: {int(f): i for i, f in enumerate(tracks[tid]["frames"])} for tid in track_ids}
-    raw = {tid: {k: [] for k in ("frames", "mhr", "shape", "scale", "kp3d", "cam_t", "joints", "focal", "markers")}
+    raw = {tid: {k: [] for k in ("frames", "mhr", "shape", "scale", "kp3d", "cam_t", "joints", "focal", "markers",
+                                 "global_rot", "body_pose", "hand_pose")}
            for tid in track_ids}
     cap = cv2.VideoCapture(str(video_path))
     fi = 0
@@ -65,11 +74,28 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
                 r["focal"].append(o["focal_length"])
                 assert o["pred_vertices"].shape[0] == 18439, "landmark indices are for MHR LOD1"
                 r["markers"].append(o["pred_vertices"][lm_idx])
+                r["global_rot"].append(o["global_rot"])
+                r["body_pose"].append(o["body_pose_params"])
+                r["hand_pose"].append(o["hand_pose_params"])
         if log_every and fi % log_every == 0:
             print(f"      SAM 3D Body: frame {fi}", flush=True)
         fi += 1
     cap.release()
-    out = {tid: _finalise({k: np.array(v) for k, v in raw[tid].items()}, fps) for tid in track_ids}
+    raws = {tid: {k: np.array(v) for k, v in raw[tid].items()} for tid in track_ids}
+    if raw_cache is not None:
+        raw_cache.write_bytes(pickle.dumps(raws))
+    return _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size)
+
+
+def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_camera, size):
+    lookup = {tid: {int(f): i for i, f in enumerate(tracks[tid]["frames"])} for tid in track_ids}
+    if refine:
+        from . import refine as RF
+        for tid in track_ids:
+            lk = lookup[tid]
+            kp2d = np.stack([tracks[tid]["kp"][lk[int(f)]] for f in raws[tid]["frames"]])
+            raws[tid] = RF.refine(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size)
+    out = {tid: _finalise(raws[tid], fps, smooth=not refine) for tid in track_ids}
     for r in out.values():
         r["marker_names"] = lm_names
     return out
@@ -79,7 +105,7 @@ def _odd(n):
     return max(5, int(n) | 1)
 
 
-def _finalise(r, fps):
+def _finalise(r, fps, smooth=True):
     """Camera coords (x right, y down, z forward) -> Y-up; add translation; gravity-align with the floor; smooth."""
     n = len(r["frames"])
     to_up = np.array([1.0, -1.0, -1.0])
@@ -95,12 +121,12 @@ def _finalise(r, fps):
     kp[..., 1] -= floor_y
     joints[..., 1] -= floor_y
     markers[..., 1] -= floor_y
-    if n >= 7:  # light smoothing; the viewer interpolates between frames
+    if smooth and n >= 7:  # light smoothing (only without the per-clip optimisation, which already smooths)
         w = min(_odd(0.12 * fps), n - (1 - n % 2))
         kp = savgol_filter(kp, w, 2, axis=0)
         joints = savgol_filter(joints, w, 2, axis=0)
         markers = savgol_filter(markers, w, 2, axis=0)
-        mhr = savgol_filter(r["mhr"], w, 2, axis=0)
+        mhr = r["mhr"]          # never smooth MHR params directly: Euler angles wrap at +-180 deg
     else:
         mhr = r["mhr"]
     return dict(frames=r["frames"], kp3d=kp, kp3d_cam=kp_cam, joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],

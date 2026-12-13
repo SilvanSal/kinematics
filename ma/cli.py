@@ -31,6 +31,7 @@ def main():
                     help="static-camera calibration + foot locking (auto = only if the camera is static)")
     ap.add_argument("--focal-px", type=float, default=None, help="known focal length in pixels")
     ap.add_argument("--height-m", type=float, default=None, help="athlete's height (fixes the metric scale)")
+    ap.add_argument("--no-refine", action="store_true", help="skip the per-clip optimisation of SAM's results")
     ap.add_argument("--source", default=None, help="original URL, stored instead of the video")
     args = ap.parse_args()
 
@@ -68,7 +69,10 @@ def main():
         sk = pickle.loads(cache3d.read_bytes())
     elif args.backend == "sam3d":
         from . import pose3d_sam
-        res = pose3d_sam.run(vp, tracks, list(roles), fps)
+        motion = video.camera_motion(vp, shots)
+        static_cam = all(c.get("kind") in ("static", "near-static") for c in motion)
+        res = pose3d_sam.run(vp, tracks, list(roles), fps, refine=not args.no_refine, static_camera=static_cam,
+                             size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl")
         sk = {}
         for tid, r in res.items():
             idx = {int(f): i for i, f in enumerate(tracks[tid]["frames"])}
