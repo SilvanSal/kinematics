@@ -15,6 +15,7 @@
 5. **Deep analytics** (research first): punches thrown/landed-style output stats, distance covered in the ring
    (e.g. Ali's movement), ring position/centre control, rhythm & bursts, predictability (transition entropy),
    tells (pre-punch movements), exposure windows, fatigue signatures, profiles that give non-obvious insights.
+   Source to study for the structure of boxing analytics (user tip): YouTube channel "The Modern Martial Artist".
 6. **Library panel (right side)**: views by style, trainer lineage tree (fighters who became trainers), fighters;
    comparisons (e.g. Lewis jab vs Klitschko jab: parameters + overlaid 3D ghosts).
 User wants short chat messages (save tokens).
