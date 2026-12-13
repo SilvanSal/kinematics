@@ -85,7 +85,12 @@ def main():
     elif args.backend == "sam3d":
         from . import pose3d_sam
         motion = video.camera_motion(vp, shots)
-        static_cam = all(c.get("kind") in ("static", "near-static") for c in motion)
+        boxes_ = {}
+        for tr_ in tracks.values():
+            for f_, b_ in zip(tr_["frames"], tr_["boxes"]):
+                boxes_.setdefault(int(f_), []).append(b_)
+        motion = video.camera_motion(vp, shots, boxes_)
+        static_cam = all(c.get("kind") in ("static", "near-static", "static-assumed") for c in motion)
         res = pose3d_sam.run(vp, tracks, list(roles), fps, refine=not args.no_refine, static_camera=static_cam,
                              size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl",
                              height_m={t_: (args.height_m if r_ == "athlete" else
@@ -120,7 +125,7 @@ def main():
         for f_, b_ in zip(tr["frames"], tr["boxes"]):
             boxes.setdefault(int(f_), []).append(b_)
     cam_motion = video.camera_motion(vp, shots, boxes)
-    static = all(c.get("kind") in ("static", "near-static") for c in cam_motion)
+    static = all(c.get("kind") in ("static", "near-static", "static-assumed") for c in cam_motion)
     print(f"      camera per shot: {[c.get('kind') for c in cam_motion]}")
     calib = {}
     if args.calibrate == "on" or (args.calibrate == "auto" and static):

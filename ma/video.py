@@ -61,6 +61,7 @@ def camera_motion(path, shots, person_boxes=None, step=2, max_side=640):
     for a, b in shots:
         cap.set(cv2.CAP_PROP_POS_FRAMES, a)
         prev, trans, zoom, rot, cum = None, [], [], [], np.zeros(2)
+        pairs, featureless = 0, 0
         for fi in range(a, b + 1):
             ok, f = cap.read()
             if not ok:
@@ -74,6 +75,9 @@ def camera_motion(path, shots, person_boxes=None, step=2, max_side=640):
                     x1, y1, x2, y2 = (np.array(bx) * s).astype(int)
                     mask[max(0, y1):y2, max(0, x1):x2] = 0
                 p0 = cv2.goodFeaturesToTrack(prev, 400, 0.01, 8, mask=mask)
+                pairs += 1
+                if p0 is None or len(p0) < 12:
+                    featureless += 1
                 if p0 is not None and len(p0) >= 12:
                     p1, st, _ = cv2.calcOpticalFlowPyrLK(prev, g, p0, None)
                     good = st.ravel() == 1
@@ -87,6 +91,10 @@ def camera_motion(path, shots, person_boxes=None, step=2, max_side=640):
                             rot.append(np.degrees(np.arctan2(M[1, 0], M[0, 0])))
                             cum += t
             prev = g
+        if pairs and featureless / pairs > 0.8:
+            # plain background (green screen, studio, render): camera motion is invisible and irrelevant
+            results.append(dict(shot=(a, b), kind="static-assumed", reason="no background texture"))
+            continue
         if not trans:
             results.append(dict(shot=(a, b), kind="unknown"))
             continue
