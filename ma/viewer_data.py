@@ -65,17 +65,63 @@ def align_glb(glb_path, person_sk):
     return {"q": np.round(qs, 5).tolist(), "t": np.round(ts, 4).tolist(), "s": np.round(ss, 4).tolist()}
 
 
+def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6):
+    """Per-frame horizontal correction (N, 2) [dx, dz] that keeps planted feet fixed on the floor."""
+    from scipy.signal import savgol_filter
+    n = len(k)
+    pel = k[:, [K["l_hip"], K["r_hip"]]].mean(1)
+    feet, planted = {}, {}
+    for s in "lr":
+        idx = [K[x] for x in (f"{s}_heel", f"{s}_big_toe", f"{s}_toe") if x in K]
+        f = k[:, idx].mean(1)
+        low = k[:, idx, 1].min(1)
+        rel_v = np.linalg.norm(np.gradient((f - pel)[:, [0, 2]], axis=0), axis=1) * fps
+        m = (low < h_thr) & (rel_v < v_rel_thr)
+        # remove flicker: runs shorter than 3 frames
+        out, start = m.copy(), None
+        for i in range(n + 1):
+            v = m[i] if i < n else False
+            if v and start is None:
+                start = i
+            if not v and start is not None:
+                if i - start < 3:
+                    out[start:i] = False
+                start = None
+        feet[s], planted[s] = f[:, [0, 2]], out
+        planted[s + "_v"] = rel_v
+    corr = np.zeros((n, 2))
+    for i in range(1, n):
+        cand = [s for s in "lr" if planted[s][i] and planted[s][i - 1]]
+        if cand:   # lock the stance foot: the planted foot moving least relative to the body
+            s = min(cand, key=lambda q: planted[q + "_v"][i])
+            corr[i] = corr[i - 1] + (feet[s][i - 1] - feet[s][i])
+        else:
+            corr[i] = corr[i - 1]
+    return corr
+
+
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
-          calib=None, cam_motion=None, qa=None, display_upsample=3):
+          calib=None, cam_motion=None, qa=None, display_upsample=3, analytics=None):
     people = []
+    # virtual markers (anatomical landmarks) travel with the keypoints, as extra points named "m_<landmark>"
+    mnames = next((sk[t_]["marker_names"] for t_ in roles if "marker_names" in sk[t_]), None)
+    if mnames and all("markers" in sk[t_] for t_ in roles):
+        kp_names = list(kp_names) + [f"m_{n}" for n in mnames]
+    else:
+        mnames = None
     for tid, role in roles.items():
         s = sk[tid]
         xyz = s["xyz"] + s.get("root", np.zeros((len(s["xyz"]), 3)))[:, None, :]
+        if mnames:
+            xyz = np.concatenate([xyz, s["markers"]], axis=1)
         p = dict(role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
                  forward=meta[tid].get("forward"), kp3d=np.round(xyz, 3).tolist(),
-                 events=[{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
-                                             "frame_end", "confidence")} for ev in events_by_tid[tid]],
+                 events=[{**{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
+                                                "frame_end", "confidence")},
+                          "flags": ev.get("quality_flags", [])} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        if analytics and tid in analytics:
+            p["analytics"] = analytics[tid]
         if qa and tid in qa:
             p["qa"] = {k: qa[tid][k] for k in ("status", "quality_score", "repaired", "flagged")}
         fw = meta[tid].get("footwork")
@@ -108,15 +154,22 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         wdw = max(5, int(0.2 * fps) | 1)
         dy = -(savgol_filter(low, min(wdw, n_ - (1 - n_ % 2)), 2) if n_ >= 7 else low)
         k[..., 1] += dy[:, None]
+        # footstep odometry (no sliding): while a foot is planted it must stay on its spot; the body is shifted
+        # horizontally each frame by the planted foot's apparent motion (both planted: average). Removes camera
+        # pans and depth wobble; travel through the room then only comes from steps.
+        dxz = footstep_odometry(k, K0, fps)
+        k[..., 0] += dxz[:, 0][:, None]
+        k[..., 2] += dxz[:, 1][:, None]
         p["kp3d"] = np.round(k, 3).tolist()
+        corr = np.stack([dxz[:, 0], dy, dxz[:, 1]], axis=1)
         if p.get("align"):
             a = np.array(p["align"]["t"])
-            a[:, 1] += dy[:len(a)]
+            a += corr[:len(a)]
             p["align"]["t"] = a.tolist()
         p["grounded"] = True
-        p["ground_dy"] = np.round(dy, 4).tolist()
-        print(f"      ground contact ({p['role']}): vertical correction median {np.median(np.abs(dy)) * 100:.0f} cm, "
-              f"max {np.abs(dy).max() * 100:.0f} cm")
+        p["root_corr"] = np.round(corr, 4).tolist()
+        print(f"      ground contact + footstep odometry ({p['role']}): vertical median {np.median(np.abs(dy)) * 100:.0f} cm,"
+              f" horizontal correction range {np.ptp(dxz[:, 0]) * 100:.0f} x {np.ptp(dxz[:, 1]) * 100:.0f} cm")
 
     # centre the scene on the athlete's average floor position (ring centre); shift everything consistently
     ath = next((p for p in people if p["role"] == "athlete"), people[0])

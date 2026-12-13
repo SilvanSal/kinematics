@@ -31,3 +31,6 @@ punch:
   chin_above_shoulders:       {unit: torso, trust: medium, description: "chin tuck at extension: smaller = more protected"}
   punch_clavicle_elevation:   {unit: deg,  trust: low,    description: "MHR clavicle joint angle (rz); SAM accuracy on clavicles not validated"}
   wrist_angle:                {unit: deg,  trust: low,    source: "Lahkar 2022: wrist angles poor agreement; gloves"}
+  shoulder_lead_ms:           {unit: ms,   trust: medium, needs_time_base: true, description: "punching shoulder starts forward this long before the fist; large values = telegraphing", fps_min: 50}
+  shoulder_protraction_gain:  {unit: torso, trust: medium, description: "how far the punching shoulder moves forward from onset to extension"}
+  com_margin_at_extension:    {unit: m,    trust: medium, description: "centre of mass inside (+) / outside (-) the base of support at full extension"}

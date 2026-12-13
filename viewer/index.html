@@ -30,6 +30,13 @@
   .muted { color:var(--muted); font-size:12px; }
   .disp label { display:block; margin:3px 0; font-size:13px; cursor:pointer; } .disp label.sub { margin-left:22px; font-size:12px; color:var(--muted); }
   .disp select { padding:2px 6px; font-size:12px; }
+  .tabs { display:flex; gap:6px; margin:10px 0 4px; } .tabs button { flex:1; }
+  .card { background:#222831; border-radius:8px; padding:8px 10px; margin:6px 0; }
+  .card h3 { margin:0 0 4px; font-size:13px; } .pill { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px; font-weight:700; margin-left:6px; }
+  .found { background:#3a2020; color:#ff8a80; } .watch { background:#3a3320; color:#f5c451; } .good { background:#1f2b22; color:#8fe39c; } .skip { background:#262d36; color:#8a939e; }
+  .bar { height:6px; background:#2a313a; border-radius:3px; overflow:hidden; margin:4px 0; } .bar > i { display:block; height:100%; background:#2ea6ff; }
+  table.t { width:100%; border-collapse:collapse; font-size:12px; } table.t td, table.t th { padding:2px 4px; border-bottom:1px solid #2a313a; text-align:right; } table.t td:first-child, table.t th:first-child { text-align:left; }
+  .ex { color:#2ea6ff; cursor:pointer; margin-right:6px; font-size:12px; text-decoration:underline; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -45,7 +52,6 @@
       <button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button>
       <button id="prev">◀ frame</button><button id="next">frame ▶</button>
       <span style="flex:1"></span>
-      <select id="trailmode"><option value="punch">Trails: active punch</option><option value="arms">Trails: arms + head</option><option value="all">Trails: all joints</option><option value="feet">Trails: feet</option><option value="off">Trails: off</option></select>
       <select id="cam"><option value="orbit">Camera: free</option><option value="side">Side</option><option value="front">Front</option><option value="back">Behind</option><option value="top">Top</option></select>
     </div>
     <div id="timeline"><input id="slider" type="range" min="0" value="0" step="0.001"></div>
@@ -53,16 +59,23 @@
   <div id="side">
     <h1>3D movement viewer</h1>
     <div class="row"><select id="clip"></select></div>
+    <div class="tabs"><button id="tab_v" class="on">Viewer</button><button id="tab_a">Analysis</button></div>
+    <div id="pane_a" style="display:none"></div>
+    <div id="pane_v">
     <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
     <h2>Display</h2>
     <div id="display" class="disp">
       <label>Body <select id="d_body"><option value="solid">solid</option><option value="xray">x-ray</option><option value="hidden">hidden</option></select></label>
       <label><input type="checkbox" id="d_skel" checked> Stick figure</label>
+      <label class="sub">thickness <input type="range" id="d_thick" min="0.003" max="0.035" step="0.001" style="width:110px;vertical-align:middle"></label>
       <label class="sub">colours <select id="d_skelcol"><option value="chain">by chain</option><option value="lr">left red / right green</option></select></label>
       <label><input type="checkbox" id="d_joints"> Joint dots</label>
       <label><input type="checkbox" id="d_marks" checked> Skin landmarks</label>
       <label><input type="checkbox" id="d_angles"> Joint angles (elbows, knees)</label>
       <label><input type="checkbox" id="d_com"> Centre of mass + base of support</label>
+      <label style="margin-top:6px">Movement trails <span class="muted">(last <input type="number" id="d_tlen" min="0.2" max="5" step="0.1" style="width:46px"> s)</span></label>
+      <div class="sub" id="trailparts" style="margin-left:22px;display:grid;grid-template-columns:1fr 1fr;font-size:12px"></div>
+      <label class="sub"><input type="checkbox" id="d_tpunch"> arm trails only during a punch</label>
       <label><input type="checkbox" id="d_prints" checked> Footprints</label>
       <label><input type="checkbox" id="d_grid" checked> Floor grid</label>
     </div>
@@ -71,6 +84,7 @@
     <h2>Punches</h2><div id="evlist"></div>
     <h2>Combinations</h2><div id="combos"></div>
     <h2>Footwork</h2><div id="fw"></div>
+    </div>
   </div>
 </div>
 <script type="module">
@@ -138,9 +152,9 @@ const TRAIL_SETS = {
   all:  ['l_fist','r_fist','l_elbow','r_elbow','l_acromion','r_acromion','nose','neck','l_hip','r_hip','l_knee','r_knee','l_ankle','r_ankle','l_big_toe','r_big_toe','l_heel','r_heel'],
   feet: ['l_ankle','r_ankle','l_heel','r_heel','l_big_toe','r_big_toe','l_knee','r_knee'] };
 const keyOf = n => n.replace(/^[lr]_/, ''), sideOf = n => /^[lr]_/.test(n) ? n[0] : 'c';
-function legend(mode){
-  const keys = mode==='punch' ? ['fist','elbow','acromion'] : [...new Set((TRAIL_SETS[mode]||[]).map(keyOf))];
-  $('#legend').style.display = mode==='off' ? 'none' : '';
+function legend(){
+  const keys = Object.entries(D.trails).filter(([, on]) => on).map(([part]) => TPARTS[part][1]);
+  $('#legend').style.display = keys.length ? '' : 'none';
   $('#legend').innerHTML = keys.map(k => `<div><span class="sw" style="background:#${trailColor(k,'l').getHexString()}"></span><span class="sw" style="background:#${trailColor(k,'r').getHexString()}"></span>${TRAIL[k][1]}</div>`).join('') + '<div style="color:#bbb">light = left · dark = right</div>';
 }
 
@@ -150,7 +164,7 @@ let data, people = [], t = 0, duration = 1, tStart = 0, playing = false, speed =
 const trailGroup = new THREE.Group(); scene.add(trailGroup);
 const skelGroup = new THREE.Group(); scene.add(skelGroup);      // stick figure
 const overlayGroup = new THREE.Group(); scene.add(overlayGroup); // angles, centre of mass
-const D = Object.assign({ body:'solid', skel:true, skelcol:'chain', joints:false, marks:true, angles:false, com:false, prints:true, grid:true },
+const D = Object.assign({ trails:{ fist:true }, tlen:0.7, tpunch:true, thick:0.012, body:'solid', skel:true, skelcol:'chain', joints:false, marks:true, angles:false, com:false, prints:true, grid:true },
                         (() => { try { return JSON.parse(localStorage.getItem('ma_display') || '{}'); } catch { return {}; } })());
 function saveD(){ try { localStorage.setItem('ma_display', JSON.stringify(D)); } catch {} }   // storage may be blocked (data: URLs)
 const jointGroup = new THREE.Group(); scene.add(jointGroup);
@@ -240,45 +254,65 @@ class Person {
 }
 
 function activeEvent(p, f){ return p.events.find(e => { const s = p.frames.indexOf(e.frame_start), en = p.frames.indexOf(e.frame_end); return f >= s && f <= en + .35*data.fps; }); }
-function drawTrails(person, f){
-  const p = person.p, fps = person.fps; let names = [], from = 0;
-  if (trailMode === 'punch'){ const ev = activeEvent(p, f); if (ev){ names = [ev.side+'_fist', ev.side+'_elbow', ev.side+'_acromion']; from = p.frames.indexOf(ev.frame_start); } }
-  else if (trailMode !== 'off'){ names = TRAIL_SETS[trailMode]; from = Math.max(0, f - 0.7*fps); }
-  for (const name of names){
-    if (!(name in person.K)) continue;
-    const pts = []; for (let k = from; k < f; k += 0.125) pts.push(person.kp(name, k)); pts.push(person.kp(name, f));
-    if (pts.length < 2) continue;
-    const sm = new THREE.CatmullRomCurve3(pts, false, 'centripetal').getPoints(Math.min(400, pts.length * 2));
-    const base = trailColor(keyOf(name), sideOf(name)), bg = scene.background.clone(), cols = [];
-    sm.forEach((_, i) => { const c = bg.clone().lerp(base, .2 + .8 * i / (sm.length-1)); cols.push(c.r, c.g, c.b); });
-    const geo = new THREE.BufferGeometry().setFromPoints(sm); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    trailGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors:true })));
-    const head = new THREE.Mesh(new THREE.SphereGeometry(.016, 12, 8), new THREE.MeshBasicMaterial({ color: base })); head.position.copy(sm[sm.length-1]); trailGroup.add(head);
-  }
+// trail parts: [label, colour key, keypoint (left side; mirrored for right), preferred landmark if available]
+const TPARTS = { fist:['Fists','fist','l_fist'], elbow:['Elbows','elbow','l_elbow'], shoulder:['Shoulders','acromion','l_shoulder','m_l_acromion'],
+  head:['Head','nose','nose','m_vertex'], hip:['Hips (side)','hip','l_hip','m_l_hip_lat'], knee:['Knees','knee','l_knee','m_l_patella'],
+  ankle:['Ankles','ankle','l_ankle'], heel:['Heels','heel','l_heel'], toe:['Toe tips','big_toe','l_big_toe','m_l_toe_tip'] };
+const ARMPARTS = new Set(['fist','elbow','shoulder']);
+function partNames(person, part){
+  const [, , kp, lm] = TPARTS[part]; const base = lm && lm in person.K ? lm : kp;
+  if (!/(^|_)l_/.test(base)) return [base];
+  return [base, base.replace(/(^|_)l_/, '$1r_')];
 }
-// stick figure: bones between tracked joints (drawn on top of the body)
-const BONES2 = [['neck','nose'],['neck','l_shoulder'],['neck','r_shoulder'],['l_shoulder','r_shoulder'],['l_hip','r_hip'],
-  ['l_shoulder','l_hip'],['r_shoulder','r_hip'],['l_shoulder','l_elbow'],['l_elbow','l_wrist'],['l_wrist','l_fist'],
+function drawTrails(person, f){
+  const p = person.p, fps = person.fps, ev = activeEvent(p, f);
+  for (const [part, on] of Object.entries(D.trails)){ if (!on || !TPARTS[part]) continue;
+    let from = Math.max(0, f - D.tlen * fps), names = partNames(person, part);
+    if (D.tpunch && ARMPARTS.has(part)){ if (!ev) continue; from = p.frames.indexOf(ev.frame_start);
+      names = names.filter(n => n.replace(/^m_/, '')[0] === ev.side || names.length === 1); }
+    for (const name of names){ if (!(name in person.K)) continue;
+      const pts = []; for (let k = from; k < f; k += 0.125) pts.push(person.kp(name, k)); pts.push(person.kp(name, f));
+      if (pts.length < 2) continue;
+      const sm = new THREE.CatmullRomCurve3(pts, false, 'centripetal').getPoints(Math.min(400, pts.length * 2));
+      const side = name.replace(/^m_/, '')[1] === '_' ? name.replace(/^m_/, '')[0] : 'c';
+      const base = trailColor(TPARTS[part][1], side), bg = scene.background.clone(), cols = [];
+      sm.forEach((_, i) => { const c = bg.clone().lerp(base, .2 + .8 * i / (sm.length-1)); cols.push(c.r, c.g, c.b); });
+      const geo = new THREE.BufferGeometry().setFromPoints(sm); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors:true, depthTest:false })); line.renderOrder = 19; trailGroup.add(line);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(.016, 12, 8), new THREE.MeshBasicMaterial({ color: base, depthTest:false })); head.position.copy(sm[sm.length-1]); head.renderOrder = 19; trailGroup.add(head); } }
+}
+// stick figure. Shoulder girdle drawn explicitly (sternum notch / C7 -> acromion -> shoulder joint -> elbow) so a
+// shoulder moving forward or up before the fist leaves is visible. "m_" = anatomical landmarks on the skin.
+const BONES2 = [['neck','nose'],
+  // head cross: neck -> top of head (tilt), chin -> forehead (face line / chin tuck), temple -> temple (turn), back -> front
+  ['neck','m_vertex'],['m_chin','m_forehead'],['m_l_temple','m_r_temple'],['m_occiput','m_forehead'],
+  ['m_sternum_notch','m_l_acromion'],['m_sternum_notch','m_r_acromion'],['m_c7','m_l_acromion'],['m_c7','m_r_acromion'],
+  ['m_c7','m_sternum_notch'],['m_l_acromion','m_l_scapula'],['m_r_acromion','m_r_scapula'],
+  ['m_l_acromion','l_shoulder'],['m_r_acromion','r_shoulder'],
+  ['neck','l_shoulder'],['neck','r_shoulder'],                      // fallback when no landmarks (placeholder backend)
+  ['l_hip','r_hip'],['l_shoulder','l_hip'],['r_shoulder','r_hip'],['l_shoulder','l_elbow'],['l_elbow','l_wrist'],['l_wrist','l_fist'],
   ['r_shoulder','r_elbow'],['r_elbow','r_wrist'],['r_wrist','r_fist'],['l_hip','l_knee'],['l_knee','l_ankle'],['l_ankle','l_heel'],
   ['l_heel','l_big_toe'],['l_ankle','l_big_toe'],['r_hip','r_knee'],['r_knee','r_ankle'],['r_ankle','r_heel'],['r_heel','r_big_toe'],['r_ankle','r_big_toe']];
-const CHAINKEY = { shoulder:'acromion', elbow:'elbow', wrist:'fist', fist:'fist', hip:'hip', knee:'knee', ankle:'ankle', heel:'heel', big_toe:'big_toe', nose:'nose', neck:'neck' };
+const CHAINKEY = { vertex:'nose', chin:'nose', forehead:'nose', temple:'nose', occiput:'nose', acromion:'acromion', scapula:'acromion', sternum_notch:'neck', c7:'neck', shoulder:'acromion', elbow:'elbow', wrist:'fist', fist:'fist', hip:'hip', knee:'knee', ankle:'ankle', heel:'heel', big_toe:'big_toe', nose:'nose', neck:'neck' };
 function boneColor(a, b){
-  const side = a[1] === '_' && b[1] === '_' && a[0] === b[0] ? a[0] : 'c';
+  a = a.replace(/^m_/, ''); b = b.replace(/^m_/, '');
+  const side = a[1] === '_' && b[1] === '_' && a[0] === b[0] ? a[0] : (b[1] === '_' ? b[0] : 'c');
   if (D.skelcol === 'lr') return new THREE.Color(side === 'l' ? 0xe5484d : side === 'r' ? 0x30a46c : 0xdddddd);
   const key = CHAINKEY[b.replace(/^[lr]_/, '')] || 'neck';
   return trailColor(key, side);
 }
+const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10, 1), UNIT_SPH = new THREE.SphereGeometry(1, 14, 10), MATS = {};
+const boneMat = c => MATS[c.getHex()] ??= new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: .95 });
 function drawSkeleton(person, f){
   if (!D.skel) return;
-  const pts = [], cols = [];
+  const hasGirdle = 'm_l_acromion' in person.K, r = D.thick, up = new THREE.Vector3(0, 1, 0), used = new Set();
   for (const [a, b] of BONES2){ if (!(a in person.K) || !(b in person.K)) continue;
-    const A = person.kp(a, f), B = person.kp(b, f), c = boneColor(a, b); pts.push(A.x, A.y, A.z, B.x, B.y, B.z); cols.push(c.r, c.g, c.b, c.r, c.g, c.b); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-  const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: .95 }));
-  lines.renderOrder = 20; skelGroup.add(lines);
-  // thicker look: small spheres on the joints of the stick figure
-  for (const n of new Set(BONES2.flat())){ if (!(n in person.K)) continue;
-    const s = new THREE.Mesh(new THREE.SphereGeometry(.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+    if (hasGirdle && a === 'neck' && (/shoulder/.test(b) || b === 'nose')) continue;   // replaced by girdle / head cross
+    const A = person.kp(a, f), B = person.kp(b, f), d = B.clone().sub(A), len = d.length(); if (len < 1e-4) continue;
+    const m = new THREE.Mesh(UNIT_CYL, boneMat(boneColor(a, b)));
+    m.position.copy(A).add(B).multiplyScalar(.5); m.scale.set(r, len, r); m.quaternion.setFromUnitVectors(up, d.normalize());
+    m.renderOrder = 20; skelGroup.add(m); used.add(a); used.add(b); }
+  for (const n of used){ const s = new THREE.Mesh(UNIT_SPH, boneMat(new THREE.Color(0xffffff))); s.scale.setScalar(r * 1.35);
     s.position.copy(person.kp(n, f)); s.renderOrder = 21; skelGroup.add(s); }
 }
 function label(text, pos, color = '#ffd23f'){
@@ -336,6 +370,42 @@ function drawJoints(person, f){
     s.position.copy(person.kp(name, f)); s.renderOrder = 10; jointGroup.add(s); }
 }
 
+const fmt = (v, d = 2) => v === undefined || v === null ? '–' : (+v).toFixed(d);
+const PNAME = { peak_fist_speed_fit:['Fist speed','m/s',1], time_to_extension:['Out','ms',0], return_time:['Back','ms',0], elbow_at_extension:['Elbow','°',0],
+  pelvis_rotation_markers:['Hip turn','°',0], chest_rotation:['Chest turn','°',0], shoulder_lead_ms:['Shoulder lead','ms',0], guard_drop_m:['Guard drop','cm',0],
+  com_margin_at_extension:['Balance margin','cm',0] };
+function renderAnalysis(a){
+  const el = $('#pane_a'); if (!a){ el.innerHTML = '<p class="muted">No analysis for this clip.</p>'; return; }
+  const ex = list => (list || []).map(x => `<span class="ex" data-t="${x.frame / data.fps}">${x.label} ${x.t}s</span>`).join('');
+  const finding = (x, good) => { const st = x.status === 'found' ? (good ? 'good' : 'found') : x.status === 'watch' ? 'watch' : x.status === 'skipped' ? 'skip' : null;
+    if (!st) return ''; const lab = { good:'yes', found:'found', watch:'watch', skip:'n/a' }[st];
+    return `<div class="card"><h3>${x.title}<span class="pill ${st}">${lab}</span></h3>` +
+      (x.share !== undefined && x.of ? `<div class="bar"><i style="width:${Math.round(x.share*100)}%"></i></div><div class="muted">${Math.round(x.share*100)}% of ${x.of} punches${x.min_share ? ` (threshold ${Math.round(x.min_share*100)}%)` : ''}</div>` : '') +
+      (x.detail ? `<div class="muted">${x.detail}</div>` : '') + (x.reason ? `<div class="muted">${x.reason}</div>` : '') +
+      (!good && x.why && st !== 'skip' ? `<div class="muted">${x.why}</div>` : '') + (!good && x.cue && st !== 'skip' ? `<div style="margin-top:3px">💬 <i>${x.cue}</i></div>` : '') +
+      (x.examples?.length ? `<div style="margin-top:4px">${ex(x.examples)}</div>` : '') + '</div>'; };
+  const o = a.overview, cons = a.consistency, dq = a.data_quality;
+  el.innerHTML = `
+    <h2>Overview</h2><div class="card">${o.punches} punches in ${o.duration_s}s · <b>${o.punches_per_min}</b>/min · ${Math.round((o.head_share||0)*100)}% to the head<br>
+      ${Object.entries(o.mix).map(([k,v]) => `<div style="display:flex;gap:6px;align-items:center"><span style="width:92px">${k}</span><div class="bar" style="flex:1"><i style="width:${Math.round(v/o.punches*100)}%"></i></div><span class="muted">${v}</span></div>`).join('')}
+      <div class="muted" style="margin-top:4px">${o.combos} combinations · ${Math.round(o.share_in_combos*100)}% of punches in combos · top: ${o.top_sequences.map(s => s.seq + ' (' + s.n + ')').join(', ')}</div></div>
+    <h2>Weaknesses</h2>${a.weaknesses.map(x => finding(x, false)).join('') || '<p class="muted">none above threshold</p>'}
+    <h2>Strengths</h2>${a.strengths.map(x => finding(x, true)).join('') || '<p class="muted">–</p>'}
+    <h2>Technique (medians)</h2><div class="card"><table class="t"><tr><th></th>${Object.values(PNAME).map(p => `<th title="${p[1]}">${p[0]}</th>`).join('')}</tr>
+      ${a.technique.map(r => `<tr><td>${r.label} <span class="muted">(${r.n})</span></td>${Object.entries(PNAME).map(([k, p]) => `<td>${r.median[k] === undefined ? '–' : fmt(p[1] === 'cm' ? r.median[k] * 100 : r.median[k], p[2])}</td>`).join('')}</tr>`).join('')}</table></div>
+    <h2>Consistency & fatigue</h2><div class="card">${Object.entries(cons.speed || {}).map(([k, v]) => `${k}: speed varies ±${Math.round(v.speed_cv*100)}% (n=${v.n})`).join('<br>') || '<span class="muted">needs time base</span>'}
+      ${cons.fatigue ? `<div class="muted" style="margin-top:4px">punches/min by third: ${cons.fatigue.punches_per_min_by_third.join(' → ')}<br>median fist speed by third: ${cons.fatigue.median_speed_by_third.join(' → ')} m/s</div>` : ''}</div>
+    <h2>Balance & footwork</h2><div class="card">${a.balance.off_balance_share !== null ? `off balance at extension: <b>${Math.round(a.balance.off_balance_share*100)}%</b> of punches (median margin ${a.balance.median_margin_cm} cm)<br>` : ''}
+      ${o.footwork ? `${o.footwork.n_steps} steps · ${o.footwork.n_pivots} pivots · ${o.footwork.n_switches} stance switches · stance width ${o.footwork.stance_width_leg} leg lengths` : ''}</div>
+    <h2>Comparison with pros</h2><div class="card muted">Needs the reference library (profile · signature · weakness modes).</div>
+    <h2>Coaching</h2><div class="card muted">LLM interpretation of this report: not run yet.</div>
+    <h2>Data quality</h2><div class="card">quality gate <b>${(dq.qa||'–').toUpperCase()}</b> · ${dq.fps} fps · camera ${dq.camera.join(', ')} · ${dq.calibrated ? 'calibrated' : 'not calibrated'} · untrusted punches ${dq.untrusted_punches}
+      <ul class="muted" style="margin:4px 0 0 16px;padding:0">${dq.notes.map(n => `<li>${n}</li>`).join('')}</ul></div>`;
+  el.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { seek(+x.dataset.t); });
+}
+$('#tab_v').onclick = () => { $('#pane_v').style.display = ''; $('#pane_a').style.display = 'none'; $('#tab_v').classList.add('on'); $('#tab_a').classList.remove('on'); };
+$('#tab_a').onclick = () => { $('#pane_v').style.display = 'none'; $('#pane_a').style.display = ''; $('#tab_a').classList.add('on'); $('#tab_v').classList.remove('on'); };
+
 async function loadClip(name){
   data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
   for (const p of people) scene.remove(p.root);
@@ -359,7 +429,7 @@ async function loadClip(name){
     const m = document.createElement('div'); m.className = 'qa'; m.style.cssText = `position:absolute;top:30px;height:4px;width:2px;background:${col};left:${pos(f/data.fps)}`; tl.appendChild(m); }));
   document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
   const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);
-  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera(); applyDisplay();
+  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera(); applyDisplay(); renderAnalysis(a.analytics);
   seek(tStart);
 }
 
@@ -395,10 +465,14 @@ $('#slider').oninput = e => { playing=false; $('#play').textContent='▶ Play'; 
 $('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; };
 $('#prev').onclick = () => seek(t - 1/data.fps); $('#next').onclick = () => seek(t + 1/data.fps);
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(t); });
-$('#trailmode').onchange = e => { trailMode = e.target.value; legend(trailMode); seek(t); };
+$('#trailparts').innerHTML = Object.entries(TPARTS).map(([k, v]) => `<label><input type="checkbox" data-part="${k}" ${D.trails[k] ? 'checked' : ''}> ${v[0]}</label>`).join('');
+document.querySelectorAll('[data-part]').forEach(el => el.onchange = () => { D.trails[el.dataset.part] = el.checked; saveD(); legend(); seek(t); });
+$('#d_tlen').value = D.tlen; $('#d_tlen').onchange = e => { D.tlen = Math.max(.2, +e.target.value || .7); saveD(); seek(t); };
+$('#d_tpunch').checked = D.tpunch; $('#d_tpunch').onchange = e => { D.tpunch = e.target.checked; saveD(); seek(t); };
 
 $('#cam').onchange = e => setCam(e.target.value);
 for (const k of ['skel','joints','marks','angles','com','prints','grid']){ const el = $('#d_' + k); el.checked = D[k]; el.onchange = () => { D[k] = el.checked; saveD(); applyDisplay(); seek(t); }; }
+$('#d_thick').value = D.thick; $('#d_thick').oninput = e => { D.thick = +e.target.value; saveD(); seek(t); };
 for (const k of ['body','skelcol']){ const el = $('#d_' + k); el.value = D[k]; el.onchange = () => { D[k] = el.value; saveD(); applyDisplay(); seek(t); }; }
 addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
 
@@ -412,15 +486,16 @@ const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (a
 $('#clip').innerHTML = list.map(n=>`<option>${n}</option>`).join('');
 $('#clip').onchange = e => loadClip(e.target.value);
 const q = new URLSearchParams(location.search);
-resize(); loop(); legend(trailMode);
+resize(); loop(); legend();
 LANDMARKS = window.__INLINE__?.landmarks ?? await fetch('../sport_packs/_body/landmarks.json').then(r => r.json()).catch(() => null);
 await loadEnvironment(q.get('sport') || 'boxing');
 await loadClip(q.get('clip') || list[0]);
-window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }; window.__trail = m => { $('#trailmode').value = m; trailMode = m; legend(m); seek(t); };
+window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }; window.__trail = m => { D.trails = m === 'off' ? {} : m === 'feet' ? { ankle:1, heel:1, toe:1 } : m === 'all' ? Object.fromEntries(Object.keys(TPARTS).map(k => [k, 1])) : { fist:1 }; legend(); seek(t); };
 window.__view = (p, tg) => { camera.position.set(...p); controls.target.set(...tg); controls.update(); };
 window.__landmarks = () => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh) out.push(...placeLandmarks(o.geometry, bindPositions(o), LANDMARKS).map(p => [p.name, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)])); }); return out; };
 window.__verts = (x, y, w) => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh){ const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++){ const vx = P.getX(i), vy = P.getY(i); if (Math.abs(vx-x) < w && Math.abs(vy-y) < w) out.push(+P.getZ(i).toFixed(3)); } } }); return out.sort((a,b)=>a-b); };
 window.__display = o => { Object.assign(D, o); applyDisplay(); seek(t); };
+window.__tab = n => $(n === 'a' ? '#tab_a' : '#tab_v').click();
 window.__ready = true;
 </script>
 </body>

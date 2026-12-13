@@ -1,0 +1,89 @@
+# Strength / weakness rules (boxing). DRAFT thresholds from coaching fundamentals, to be validated against the
+# reference library (pros) and labelled clips. Rules are evaluated per punch; a finding is reported when the share
+# of punches matching `when` reaches `min_share`. Variables per punch:
+#   label, hand (lead|rear), family (straight|hook|uppercut), target, all punch parameters (sport_packs/boxing/parameters.yaml),
+#   guard_drop_m      guard hand distance to the chin at extension MINUS the athlete's own idle-guard distance
+#   chin_lift         chin height vs shoulders at extension MINUS the athlete's idle value (torso lengths)
+# Rules needing timing are skipped when the shot's time base is not confirmed real time; `fps_min` skips rules on
+# footage that is too slow for the measurement (e.g. chain order, shoulder lead).
+# scope: fundamental = applies to every boxer; {style: X} = only within a style.
+weaknesses:
+  - id: guard_drop
+    title: Guard hand drops while punching
+    when: guard_drop_m > 0.12
+    min_share: 0.30
+    scope: fundamental
+    why: The non-punching hand protects the chin; when it drops, counters land.
+    cue: "Keep the other glove glued to the cheek while the punch goes out."
+  - id: chin_up
+    title: Chin lifts when punching
+    when: chin_lift > 0.08
+    min_share: 0.30
+    scope: fundamental
+    why: A raised chin is exposed; the shoulder and the tucked chin should protect each other.
+    cue: "Punch with the chin down, look through your eyebrows."
+  - id: arm_punching
+    title: Rear-hand punches without hip/chest rotation (arm punching)
+    applies_to: {hand: rear}
+    when: pelvis_rotation_markers < 8 and chest_rotation < 12
+    min_share: 0.40
+    scope: fundamental
+    why: Power comes from the floor through hips and chest; arm-only punches are weak and tiring.
+    cue: "Turn the back foot like squashing a bug and let the hip throw the hand."
+  - id: slow_retraction
+    title: Punches come back slower than they go out
+    when: return_time > 1.5 * time_to_extension
+    needs_time_base: true
+    min_share: 0.40
+    scope: fundamental
+    why: A hand left out is a target and leaves you open.
+    cue: "Return on the same line, faster than it went out."
+  - id: off_balance
+    title: Off balance at full extension (overreaching)
+    when: com_margin_at_extension < 0
+    min_share: 0.25
+    scope: fundamental
+    why: When the centre of mass leaves the base of support you cannot defend, follow up or counter.
+    cue: "Step in instead of leaning; nose stays over the front knee."
+  - id: telegraphing
+    title: Shoulder moves visibly before the punch (telegraphing)
+    when: shoulder_lead_ms > 120
+    needs_time_base: true
+    fps_min: 50
+    min_share: 0.30
+    scope: fundamental
+    why: A wind-up before the fist moves warns the opponent.
+    cue: "Let the fist start first; shoulder and hip follow in one movement."
+  - id: one_dimensional
+    title: Output dominated by one punch type
+    kind: tactical
+    scope: fundamental
+    why: Predictable punch selection is easy to read.
+    cue: "Mix in the rear hand and body shots; vary levels."
+
+strengths:
+  - id: guard_kept
+    title: Guard stays home while punching
+    when: guard_drop_m <= 0.12
+    min_share: 0.80
+  - id: fast_retraction
+    title: Fast retraction
+    when: return_time <= time_to_extension
+    needs_time_base: true
+    min_share: 0.70
+  - id: balanced
+    title: Balanced at full extension
+    when: com_margin_at_extension >= 0
+    min_share: 0.85
+  - id: rotation
+    title: Rear-hand punches driven by hip rotation
+    applies_to: {hand: rear}
+    when: pelvis_rotation_markers >= 15
+    min_share: 0.60
+  - id: chin_down
+    title: Chin stays down when punching
+    when: chin_lift <= 0.03
+    min_share: 0.80
+  - id: combinations
+    title: Punches in combinations
+    kind: tactical

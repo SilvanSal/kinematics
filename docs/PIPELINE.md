@@ -57,11 +57,22 @@ Every frame is checked against what a human body can actually do:
 Numbers, events (punches, footwork), combinations, quality reports and skeleton files are stored (SQLite).
 **Videos are never stored**: only links/paths and derived data.
 
+## 6b. Analysis (report)
+Deterministic report per session, shown in the viewer's **Analysis** tab:
+overview (volume, rate, punch mix, combinations) · **weaknesses** and **strengths** (rules from the boxing library,
+with how often, a threshold, example punches to jump to, and a coaching cue) · technique per punch type ·
+consistency & fatigue · balance & footwork · data quality. Comparison with pros needs the reference library;
+coaching language will come from the LLM.
+
 ## 7. 3D viewer
 - The fitted body becomes an animated 3D file: one smooth root motion, display smoothing (spline keyframes at 3×
   the video rate), shown in a boxing ring with a distance grid.
-- **Display options (on/off):** body solid / x-ray / hidden · stick figure (by chain or left red / right green) ·
-  joint dots · skin landmarks · joint angles · centre of mass + base of support · footprints · grid · movement trails.
+- **Display options (on/off):** body solid / x-ray / hidden · stick figure as 3D tubes with thickness slider, incl.
+  shoulder girdle and head cross (by chain or left red / right green) · joint dots · skin landmarks · joint angles ·
+  centre of mass + base of support · trails per body part (fists, elbows, shoulders, head, hips, knees, ankles, heels,
+  toes) · footprints · grid.
+- **Positioning:** feet are put on the floor and the stance foot is locked (footstep odometry). Remaining foot jitter
+  comes from SAM's per-frame leg estimates; the per-clip optimisation (next step) will pin both feet.
 - Timeline with punch numbers, footwork tokens and quality marks; side panel with stance, punches, combinations,
   footwork and the quality status.
 

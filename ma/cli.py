@@ -143,6 +143,19 @@ def main():
     keys = render.render(vp, tracks, roles, events_by_tid, combos_by_tid, fps, out / "2_overlay.mp4", kdir)
     render.contact_sheet(keys[:9], out / "3_punch_keyframes.jpg")
 
+    # ---- session analytics (athlete): overview, technique, strengths, weaknesses, consistency, balance, quality
+    from . import analytics as AN
+    analytics = {}
+    for tid, role in roles.items():
+        if role != "athlete":
+            continue
+        analytics[tid] = AN.analyse(sk[tid], fps, events_by_tid[tid], combos_by_tid[tid], meta[tid].get("footwork"),
+                                    qa_reports.get(tid), cam_motion, args.time_base, calibrated=tid in calib)
+        (out / "analytics.json").write_text(json.dumps(analytics[tid], indent=1, default=float), encoding="utf-8")
+        w_ = [w["title"] for w in analytics[tid]["weaknesses"] if w.get("status") == "found"]
+        s_ = [s["title"] for s in analytics[tid]["strengths"] if s.get("status") == "found"]
+        print(f"      analytics: strengths {s_} | weaknesses {w_}")
+
     # ---- store (no video) ----
     con = db.connect()
     clip_id = db.insert(con, "clips", source=args.source or str(vp), fps=fps, width=vi["width"],
@@ -175,6 +188,8 @@ def main():
             ev_ids.append(eid)
             timed = args.time_base == "realtime"
             for name, (val, unit) in ev["params"].items():
+                if val is None or (isinstance(val, float) and np.isnan(val)):
+                    continue
                 if not timed and unit in ("m/s", "m/s2", "ms", "bool"):
                     continue  # no absolute time-based values without a confirmed time base
                 con.execute("INSERT INTO parameters(event_id,name,value,unit) VALUES(?,?,?,?)",
@@ -198,7 +213,7 @@ def main():
         names = pose3d.NAMES
     from . import viewer_data as VD
     VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig,
-             calib=calib, cam_motion=cam_motion, qa=qa_reports)
+             calib=calib, cam_motion=cam_motion, qa=qa_reports, analytics=analytics)
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 

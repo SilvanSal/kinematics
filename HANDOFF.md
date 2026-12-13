@@ -78,6 +78,26 @@ with file:// in the browser pane. The pane has no network: everything must be in
   **unclassified moves** (cluster unknown events → keyframes → Claude proposes a name → user confirms once → new rule).
   Everything measurable stays deterministic. TODO: implement the unclassified-move loop.
 
+## 3d. Analytics + display (2026-12-13, evening)
+- **Analysis tab** (viewer) from `ma/analytics.py` → `out/<clip>/analytics.json`: overview (volume, rate, mix, top
+  sequences, combos), weaknesses + strengths (rules in `sport_packs/boxing/assessment.yaml`, statuses found / watch /
+  skipped, share + threshold + clickable example punches + cue), technique medians per punch type, consistency &
+  fatigue (by time thirds), balance & footwork, comparison (placeholder: needs reference library), coaching
+  (placeholder: LLM), data quality. Self-relative rules (guard drop / chin lift vs the athlete's idle guard).
+- New per-punch params: `shoulder_lead_ms` (shoulder protraction onset before fist; telegraphing rule needs ≥ 50 fps),
+  `shoulder_protraction_gain`, `com_margin_at_extension` (COM vs base of support, segment-mass model).
+- Stick figure: 3D tubes with thickness slider; shoulder girdle (sternum/C7 → acromion → shoulder → elbow, scapula);
+  head cross (neck→vertex, chin→forehead, temple↔temple, occiput→forehead). Landmarks ship to the viewer as `m_*`.
+- Trails per body part (fists, elbows, shoulders, head, hips side, knees, ankles, heels, toe tips), length in s,
+  optional "arm trails only during a punch".
+- Landmarks: + `hip_lat` (greater trochanter) + `iliac_crest` → 42 landmarks.
+- **Sliding (user: "it still slides")**: footstep odometry for uncalibrated clips (`viewer_data.footstep_odometry`:
+  lock the stance foot frame by frame). Planted-foot slide median 45 → ~12-20 cm/s, but NOT solved: SAM's leg pose
+  jitters (distance between two planted feet changes at 36 cm/s median). Rigid root shifts can pin only one foot.
+  **Real fix = per-clip optimisation (§4b) with both-feet contact constraints → highest-priority next task.**
+  Metric: `research/foot_slide.py viewer/data/<clip>.json`.
+- Memory: the user's laptop ran low with several WebGL viewer tabs open; verify with one tab, close it afterwards.
+
 ## 4. Current task: realistic body + better 3D  (user feedback: capsule dummy was "garbage")
 Goal: SAM 3D Body → MHR rigged mesh → three.js SkinnedMesh with interpolated playback.
 
@@ -141,6 +161,9 @@ Open:
 4. High-fps capture for punches.
 
 ## 4c. NEXT STEPS (priority)
+0. **Per-clip optimisation of MHR params (fixes sliding + jitter)**: torch on GPU with the MHR TorchScript model
+   (`~/.cache/huggingface/.../assets/mhr_model.pt`), losses: 2D reprojection to YOLO keypoints, temporal smoothness,
+   fixed identity/scales, foot-contact (planted feet = zero velocity, on the floor), joint limits; init from SAM.
 1. User records a static tripod clip (full body, steps F/B/L/R, jabs/crosses, 60–240 fps) → validate calibration +
    foot locking + footwork; read iPhone focal metadata (`calibration.focal_from_metadata`).
 2. Labelled validation set (Lahkar protocol) → accuracy of punch types, footwork, speeds.
