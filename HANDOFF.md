@@ -16,6 +16,10 @@
    (e.g. Ali's movement), ring position/centre control, rhythm & bursts, predictability (transition entropy),
    tells (pre-punch movements), exposure windows, fatigue signatures, profiles that give non-obvious insights.
    Source to study for the structure of boxing analytics (user tip): YouTube channel "The Modern Martial Artist".
+   **Schema: docs/ANALYTICS_SCHEMA.md** (layers L0 signals → L1 actions → L2 exchanges → L3 patterns → L4 phases →
+   L5 insights). User adds: shots per target region, defence stats vs the attacker (how many defended, which
+   defence), guard types + tightness (close/distant), commentator audio as time-aligned input (delay), analyst
+   concepts → reusable signatures for every boxer.
 6. **Library panel (right side)**: views by style, trainer lineage tree (fighters who became trainers), fighters;
    comparisons (e.g. Lewis jab vs Klitschko jab: parameters + overlaid 3D ghosts).
 User wants short chat messages (save tokens).
