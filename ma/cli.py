@@ -26,7 +26,18 @@ WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _limit_gpu(fraction=0.7):
+    """Leave graphics memory for the desktop / browser (video + 3D viewer freeze when an analysis takes all of it)."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.set_per_process_memory_fraction(fraction)
+    except Exception:
+        pass
+
+
 def main():
+    _limit_gpu()
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--athlete", type=int, default=1, help="number from the selection image")
@@ -190,7 +201,9 @@ def main():
                         lmt_ = LMK.load()
                         for t_ in roles:
                             sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
+                        RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=False, ropes=False, log=False)
                         JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
+                        CC.report("joint fit (no overlap)", sk, list(roles), cam_, tracks, fps)
                         for t_ in roles:     # feet on the canvas (vertical), as in the one-person path
                             RING.ground_snap(sk[t_], fps, name=roles[t_])
                         from . import smoothing as SM
