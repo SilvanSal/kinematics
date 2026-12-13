@@ -15,6 +15,9 @@ import numpy as np
 
 from . import db, events as E, pose3d, quality, render, track, video
 
+# Geometry chain switches, decided by measurement (ma/chaincheck.py, 2026-12-13): both broke the video match
+APPLY_GVHMR_PATH = False
+WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -93,6 +96,13 @@ def main():
           f"({covered:.0%} of the clip usable)")
     if args.opponent:
         roles[order[args.opponent - 1]] = "opponent"
+    # a fighter hidden by the referee (or the other fighter) comes back as a NEW track: join it again
+    stitched = {}
+    for tid_ in roles:
+        m_ = track.stitch(tracks, tid_, [t_ for t_ in roles if t_ != tid_], fps, vp)
+        if m_:
+            stitched[tid_] = m_
+    rkey = "_".join(map(str, roles)) + ("".join(f"+{t_}" + "-".join(map(str, m_)) for t_, m_ in stitched.items()) if stitched else "")
     # ---- foot contact from IMAGE evidence (one signal for optimiser, foot locking, footprints)
     from . import contact as CT
     _mot = video.camera_motion(vp, shots)
@@ -112,7 +122,7 @@ def main():
         contacts[tid] = {int(f): (bool(con_["l"][i]), bool(con_["r"][i])) for i, f in enumerate(trk["frames"])}
         print(f"      foot contact ({roles[tid]}, image-based{'' if _static else ', camera motion removed'}): "
               f"left {con_['l'].mean():.0%} right {con_['r'].mean():.0%} of frames")
-    cache3d = out / f"cache_3d_{args.backend}_{'_'.join(map(str, roles))}.pkl"
+    cache3d = out / f"cache_3d_{args.backend}_{rkey}.pkl"
     if cache3d.exists():
         sk = pickle.loads(cache3d.read_bytes())
     elif args.backend == "sam3d":
@@ -125,7 +135,7 @@ def main():
         motion = video.camera_motion(vp, shots, boxes_)
         static_cam = all(c.get("kind") in ("static", "near-static", "static-assumed") for c in motion)
         res = pose3d_sam.run(vp, tracks, list(roles), fps, refine=not args.no_refine, static_camera=static_cam,
-                             size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{'_'.join(map(str, roles))}.pkl",
+                             size=(vi["width"], vi["height"]), raw_cache=out / f"cache_sam_raw_{rkey}.pkl",
                              height_m={t_: (args.height_m if r_ == "athlete" else
                                             fighter_info.get("opponent", {}).get("height_m"))
                                        for t_, r_ in roles.items()},
@@ -140,6 +150,7 @@ def main():
         sk = pose3d.lift_tracks(vp, tracks, list(roles), fps)
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
+    cam_ = None                                  # camera model (moving cameras), set by camera compensation
     for tid in roles:                                     # contacts aligned to the skeleton frames
         sk[tid]["contacts"] = np.array([contacts[tid].get(int(f), (False, False)) for f in sk[tid]["frames"]])
     if args.backend == "sam3d":
@@ -152,14 +163,33 @@ def main():
                 from . import camcomp
                 from . import ring as RING
                 cam_ = camcomp.compensate(sk, list(roles), T_all, vi["n_frames"], vi["width"], vi["height"], shots)
+                if cam_:   # kept for the chain check (reprojection of the final 3D into the video)
+                    np.savez(out / "camera.npz", zoom=cam_["zoom"], R=cam_["R"], floor_rot=cam_["floor_rot"],
+                             floor_y=cam_["floor_y"], focal=cam_["focal"], w=cam_["w"], h=cam_["h"])
                 # find the ring (canvas edges) in the same camera model, then stand every fighter where his feet
                 # touch the canvas in the image -> positions relative to the ring, no drifting / moonwalking
-                ring_info = RING.register(vp, tracks, list(roles), cam_, {t_: sk[t_]["frames"] for t_ in roles}) if cam_ else None
+                ring_info = RING.register(vp, tracks, list(roles), cam_, {t_: sk[t_]["frames"] for t_ in roles},
+                                          feet=RING.lowest_feet(sk, list(roles))) if cam_ else None
                 if ring_info:
+                    from . import chaincheck as CC
+                    CC.report("ring placement", sk, list(roles), cam_, tracks, fps)
                     RING.place(sk, list(roles), cam_, ring_info, fps)
+                    CC.report("feet on canvas", sk, list(roles), cam_, tracks, fps)
+                    # GVHMR (video model, contact-aware): the fighters' floor paths + foot contacts, fitted onto
+                    # the ring placement -> no jitter / sliding; SAM keeps the detailed body
+                    from . import gvhmr as GVH
+                    g_ = GVH.run(vp, tracks, roles, cam_, fps, out)
+                    # measured (chaincheck): GVHMR's path pulls the bodies 60-120 px off the video -> NOT applied
+                    # as the path; kept as evidence only (foot contacts) until a combination is validated
+                    for t_ in roles:
+                        if t_ in g_ and APPLY_GVHMR_PATH:
+                            GVH.apply(sk, t_, g_[t_], fps)
+                    if g_:
+                        CC.report("GVHMR path", sk, list(roles), cam_, tracks, fps)
                     (out / "ring.json").write_text(json.dumps({k: v for k, v in ring_info.items()}, indent=1), encoding="utf-8")
             for tid in roles:
-                sk[tid] = _ps.smooth_translation(sk[tid], fps)
+                if not sk[tid].get("in_ring"):          # ring placement already smooths the distance to the camera
+                    sk[tid] = _ps.smooth_translation(sk[tid], fps)
 
     # ---- automatic quality gate: plausibility checks + safe repairs (before anything is measured)
     from . import qa as QA
@@ -169,6 +199,16 @@ def main():
         rep_ = QA.gate(sk[tid], fps, role)
         qa_reports[tid] = rep_
         print("      " + QA.summary_line(rep_))
+    # ---- two fighters: body volumes must not pass through each other (after QA repairs, before any measurement)
+    if args.backend == "sam3d" and len(roles) == 2:
+        from . import ring as _RG
+        from . import chaincheck as CC
+        if cam_:
+            CC.report("quality gate", sk, list(roles), cam_, tracks, fps)
+        if WHOLE_BODY_SEPARATION:                  # replaced by limb-level separation (in progress)
+            _RG.separate(sk, list(roles), fps)
+        if cam_:
+            CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
     (out / "qa_report.json").write_text(json.dumps({r["role"]: r for r in qa_reports.values()}, indent=1),
                                         encoding="utf-8")
 

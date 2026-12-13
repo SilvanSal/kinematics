@@ -193,9 +193,23 @@ def _clusters(P, half):
     return dict(far=np.flatnonzero(inl), c=c, ex=ex, n=n, lo=lo_a, hi=hi_a, **sides)
 
 
-def _resid(q, A, B, half, groups):
+def _feet_height(q, F):
+    """Height above the canvas of SAM's lowest foot points F (reference camera, metres) under parameters q."""
+    lk, ax, az, lh = q[:4]
+    X = F * np.array([1.0, 1.0, np.exp(lk)])
+    Y = ((X * camcomp.TO_UP) @ _FLOOR_ROT[0].T) @ _tilt(ax, az).T
+    return Y[:, 1] + np.exp(lh)
+
+
+_FLOOR_ROT = [np.eye(3)]
+
+
+def _resid(q, A, B, half, groups, feet=None):
     x, z = _to_ring_xz(q, A, B)
     out = []
+    if feet is not None and len(feet):
+        # second witness: the fighters' feet (SAM, scaled to their known heights) stand on this canvas
+        out.append(np.clip(_feet_height(q, feet), -1, 1) / np.sqrt(len(feet)))
     for name, idx in groups.items():                 # every edge weighs the same, however many pixels it has
         r = {"far": z[idx] + half, "left": x[idx] + half, "right": x[idx] - half}[name]
         out.append(np.nan_to_num(r, nan=3.0) / np.sqrt(len(idx)))
@@ -204,12 +218,13 @@ def _resid(q, A, B, half, groups):
     return np.concatenate(out)
 
 
-def fit(cam, edges, half=3.65, log=True):
+def fit(cam, edges, half=3.65, log=True, feet=None):
     """Solve floor tilt, camera height (and lens) and the ring pose from the canvas edges: the far edge plus the
     side edges seen near the corners. Two side edges fix the scale (canvas width = sport pack size); with one
     side edge the camera height from the fighters' feet is kept; with none only the far edge (yaw, depth)."""
     from scipy.optimize import least_squares
     A, B = _rays(cam, edges)
+    _FLOOR_ROT[0] = cam["floor_rot"]
     h0 = -cam["floor_y"]
     p0 = np.array([0.0, 0, 0, np.log(h0), 0, 0, 0])
     x, z = _to_ring_xz(p0, A, B)
@@ -238,7 +253,7 @@ def fit(cam, edges, half=3.65, log=True):
     if not both:
         lo[0], hi[0] = -1e-3, 1e-3                     # nothing fixes the lens without two side edges
     p1 = np.clip(p1, lo + 1e-9, hi - 1e-9)
-    best = least_squares(lambda q: _resid(q, A, B, half, groups), p1, bounds=(lo, hi), loss="soft_l1",
+    best = least_squares(lambda q: _resid(q, A, B, half, groups, feet), p1, bounds=(lo, hi), loss="soft_l1",
                          f_scale=0.02, max_nfev=500)
     lk, ax, az, lh, th, cx, cz = best.x
     x, z = _to_ring_xz(best.x, A, B)
@@ -247,21 +262,35 @@ def fit(cam, edges, half=3.65, log=True):
     out = dict(focal_scale=float(np.exp(lk)), focal=float(cam["focal"] * np.exp(lk)), tilt=[float(ax), float(az)],
                cam_height=float(np.exp(lh)), yaw=float(th), center=[float(cx), float(cz)], half=half,
                edges={k: len(i) for k, i in groups.items()}, edge_err_cm=err, n_points=int(len(A)),
-               scale_from="two side edges" if both else "fighters' feet (one/no side edge visible)")
+               scale_from="two side edges" if both else "fighters' feet (one/no side edge visible)",
+               feet_height_cm=float(np.median(np.abs(_feet_height(best.x, feet))) * 100) if feet is not None and len(feet) else None)
     if log:
         print(f"      ring: edges {out['edges']} -> median error (cm) {', '.join(f'{k} {v:.0f}' for k, v in err.items())}; "
               f"lens x{out['focal_scale']:.2f}, camera {out['cam_height']:.2f} m above the canvas "
-              f"(was {h0:.2f}), tilt {np.degrees(ax):+.1f}/{np.degrees(az):+.1f} deg, scale from {out['scale_from']}")
+              f"(was {h0:.2f}), tilt {np.degrees(ax):+.1f}/{np.degrees(az):+.1f} deg, scale from {out['scale_from']}"
+              + (f"; fighters' feet {out['feet_height_cm']:.0f} cm from the canvas" if out["feet_height_cm"] is not None else ""))
     return out
 
 
-def register(video_path, tracks, tids, cam, frames_by_tid, half=3.65, every=4, log=True):
+def lowest_feet(sk, tids, every=3):
+    """SAM's lowest sole point per frame (reference camera coords), for all fighters."""
+    from .pose3d_sam import K
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe")]
+    out = []
+    for t in tids:
+        X = sk[t]["kp3d_cam"][::every][:, soles]
+        Y = (X * camcomp.TO_UP)[..., 1]                    # up component in the reference camera (rough)
+        out.append(X[np.arange(len(X)), np.argmin(Y, axis=1)])
+    return np.concatenate(out) if out else None
+
+
+def register(video_path, tracks, tids, cam, frames_by_tid, half=3.65, every=4, log=True, feet=None):
     edges, ref = collect_edges(video_path, tracks, tids, frames_by_tid, every)
     if not edges:
         if log:
             print("      ring: no canvas found -> fighters stay centred, ring not registered")
         return None
-    r = fit(cam, edges, half, log)
+    r = fit(cam, edges, half, log, feet=feet)
     if r is not None:
         r["canvas_hsv"] = ref.tolist()
     return r
@@ -320,7 +349,10 @@ def place(sk, tids, cam, ring, fps, log=True):
         if "markers_cam" in s:
             s["markers"] = W(s["markers_cam"])
         s["floor_rot"] = M
+        s["ring_M"], s["ring_o"] = M, o
+        s["lens_k"] = k
         s["in_ring"] = True
+        s["ring_camera"] = o.tolist()                 # camera position in ring coordinates
         if log:
             pel = s["kp3d"][:, [K["l_hip"], K["r_hip"]]].mean(1)
             print(f"      ring placement ({t}): depth x{np.median(mu):.2f} vs SAM, feet on canvas in {good.mean():.0%} "
@@ -341,3 +373,43 @@ def rotation(ring):
     """3x3 rotation of to_ring (for orientations / glb root)."""
     ex, ez = ring["ex"], ring["ez"]
     return np.array([[ex[0], 0, ex[1]], [0, 1, 0], [ez[0], 0, ez[1]]])
+
+
+
+def separate(sk, tids, fps, log=True):
+    """Two fighters in the ring: remove body-volume overlaps (ma.collide) with the smallest shifts, mostly along
+    the camera's line of sight (invisible in the image). Runs once, before anything is measured."""
+    from . import collide
+    from .pose3d_sam import K
+    if len(tids) != 2 or not all(sk[t].get("ring_camera") for t in tids):
+        return
+    a, b = tids
+    fa = {int(f): i for i, f in enumerate(sk[a]["frames"])}
+    fb = {int(f): i for i, f in enumerate(sk[b]["frames"])}
+    com = sorted(set(fa) & set(fb))
+    if not com:
+        return
+    ia, ib = np.array([fa[f] for f in com]), np.array([fb[f] for f in com])
+    dA, dB = collide.resolve(sk[a]["kp3d"][ia], sk[b]["kp3d"][ib], K, np.array(sk[a]["ring_camera"]),
+                             np.array(sk[b]["ring_camera"]), fps, log=log)
+    for t, idx, d in ((a, ia, dA), (b, ib, dB)):
+        s = sk[t]
+        full = np.zeros((len(s["frames"]), 3))
+        full[idx] = d
+        for key in ("kp3d", "joints", "markers"):
+            if key in s and s[key] is not None and len(s[key]) == len(full):
+                s[key] = s[key] + full[:, None, :]
+        s["xyz"] = s["kp3d"]
+        shift_cam(s, full)
+        s["separated"] = True
+
+
+def shift_cam(s, d_world):
+    """Apply a world-space shift (N, 3) to the camera-frame arrays too (they must stay in sync)."""
+    if "ring_M" not in s:
+        return
+    dcam = (d_world @ s["ring_M"]) * camcomp.TO_UP
+    for key in camcomp.CAM_KEYS:
+        if key in s:
+            s[key] = s[key] + dcam[:, None, :]
+    s["cam_t"] = s["cam_t"] + dcam

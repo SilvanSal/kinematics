@@ -98,6 +98,29 @@ with file:// in the browser pane. The pane has no network: everything must be in
 - Athletic default body: identity from the shirtless boxer (`models/mhr/athletic_identity.npy`); preview
   `screens/5_mhr_body_skin_preview.html`. Realistic procedural gloves `viewer/glove.js`.
 
+## 3f. Ring, GVHMR, collisions, occlusion (2026-12-13, night)
+- **Ring registration** `ma/ring.py` (docs/RING_AND_CAMERA.md): canvas colour under the feet -> canvas mask ->
+  upper boundary = far/side edges -> cast onto the floor with the camera model -> far + left + right edge fitted to
+  the 7.3 m square (each edge weighted equally; earlier fit collapsed to h=0 when far-edge points dominated).
+  Tyson clip: edge error 3-7 cm, camera 2.68 m above canvas. `place()`: fighter moved along the ray of his lowest
+  foot until it touches the canvas (every frame). Reprojection check: feet/hips/heads land on the real fighters.
+- **Standing-foot slide still 0.7-1.3 m/s** with ring placement alone -> **GVHMR** (zju3dv, SIGGRAPH Asia 2024,
+  research licence) installed: `.venv-gvhmr` (py3.10, torch 2.3 cu121), repo `third_party/GVHMR`, pytorch3d
+  transforms vendored (no Windows build; `ops/knn` replaced by torch.cdist), SMPL/SMPL-X from the user's MPI
+  accounts in `third_party/GVHMR/inputs/checkpoints/body_models`. Runner `tools/gvhmr_run.py` (our tracks, our
+  camera rotation + zoom as K, 30 fps sampling); `ma/gvhmr.py` fits GVHMR's pelvis path onto the ring placement
+  and takes its static-joint (foot contact) signal. **Missing:** gvhmr ckpt, hmr2 ckpt, vitpose ckpt (Google Drive
+  blocks scripted downloads; user downloads them in the browser). Hugging Face re-uploads NOT used (pickles).
+- **Less smoothing**: optimiser joint-acceleration weight 400 -> 25 (sweep `research/smooth_sweep.py`: 2D error
+  12.1 -> 6.9 px, jitter 25 -> 52 m/s^2, raw 212). Head snaps are limited elsewhere (prior), not by this weight.
+- **Body volumes** `ma/collide.py`: capsules (torso, head, arms, gloves, legs); per-frame minimal horizontal shift,
+  line-of-sight cheap / sideways 10x; 3 passes. Tyson clip: overlap in 105 frames (max 20 cm) -> 3 (max 3 cm).
+  Runs as the LAST step in viewer_data (after foot lock). Limb-level (IK) separation not done.
+- **Referee occlusion** `track.stitch`: a fighter's broken track is continued by a new track starting <= 1.5 s
+  later near the same place whose trunks colour (Lab, brightness x0.3, whole-track median) matches him better than
+  the other fighter. Tyson clip: McNeeley 9 + 48 after 8 hidden frames -> knockdown now included. Gap frames
+  get interpolated boxes, zero-confidence keypoints, flag `occluded`.
+
 ## 3e. Broadcast clips (2026-12-13, Tyson vs McNeeley test via the app)
 - `ma/camcomp.py`: moving camera -> pan/tilt/zoom from the background (all tracked people masked), undone for all
   people together (SAM depth * zoom, rotation into the reference camera), ONE shared floor. SAM depth followed the

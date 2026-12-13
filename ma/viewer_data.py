@@ -132,6 +132,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         if mnames:
             xyz = np.concatenate([xyz, s["markers"]], axis=1)
         p = dict(_contacts=s.get("contacts"), _cc=bool(s.get("camera_compensated")), _ring=bool(s.get("in_ring")),
+                 _cam=s.get("ring_camera"), _gv=bool(s.get("gvhmr")),
                  contacts=(np.asarray(s["contacts"]).astype(int).tolist() if s.get("contacts") is not None else None), role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
                  forward=meta[tid].get("forward"), kp3d=np.round(xyz, 3).tolist(),
                  events=[{**{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
@@ -168,6 +169,11 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
     for p in people:
         if not soles:
             continue
+        if p.get("_ring"):
+            # placed upstream (ring + GVHMR path + separation): the analysed geometry IS the displayed geometry
+            p["placement"] = "ring" + ("+gvhmr" if p.get("_gv") else "")
+            p.pop("_contacts", None)
+            continue
         k = np.array(p["kp3d"])
         low = k[:, soles, 1].min(1)
         n_ = len(low)
@@ -198,6 +204,34 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         print(f"      ground contact + footstep odometry ({p['role']}): vertical median {np.median(np.abs(dy)) * 100:.0f} cm,"
               f" horizontal correction range {np.ptp(dxz[:, 0]) * 100:.0f} x {np.ptp(dxz[:, 1]) * 100:.0f} cm")
 
+    # two fighters: their body volumes must not pass through each other. Last step on the displayed geometry;
+    # shifts mostly along the camera's line of sight (invisible in the image), see ma/collide.py
+    if len(people) == 2 and all(p.get("_cam") for p in people) and not all(p.get("_ring") for p in people):
+        from . import collide
+        A_, B_ = people
+        fa = {f: i for i, f in enumerate(A_["frames"])}
+        fb = {f: i for i, f in enumerate(B_["frames"])}
+        com = sorted(set(fa) & set(fb))
+        if com:
+            Jc = dict(K0)
+            for s_, a_ in (("l", "l_hand_9"), ("r", "r_hand_9")):
+                if a_ in Jc:
+                    Jc[f"{s_}_fist"] = Jc[a_]
+            ia, ib = [fa[f] for f in com], [fb[f] for f in com]
+            kA, kB = np.array(A_["kp3d"]), np.array(B_["kp3d"])
+            dA, dB = collide.resolve(kA[ia], kB[ib], Jc, np.array(A_["_cam"]), np.array(B_["_cam"]), fps)
+            for p_, idx, d_, k_ in ((A_, ia, dA, kA), (B_, ib, dB, kB)):
+                full = np.zeros((len(k_), 3))
+                full[idx] = d_
+                p_["kp3d"] = np.round(k_ + full[:, None, :], 3).tolist()
+                if p_.get("align"):
+                    a_ = np.array(p_["align"]["t"])
+                    a_ += full[:len(a_)]
+                    p_["align"]["t"] = a_.tolist()
+                if p_.get("root_corr"):
+                    p_["root_corr"] = np.round(np.array(p_["root_corr"]) + full, 4).tolist()
+    for p in people:
+        p.pop("_cam", None)
     # centre the scene on the athlete's average floor position (ring centre); shift everything consistently
     ath = next((p for p in people if p["role"] == "athlete"), people[0])
     K = {n: i for i, n in enumerate(kp_names)}
@@ -229,7 +263,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p95, mx = bake(src, baked, p["align"]["q"], p["align"]["t"], p["align"]["s"])
             print(f"      baked root motion into glb: root rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
             from glb_smooth import smooth_resample
-            size = smooth_resample(baked, baked, factor=display_upsample, fps=fps)
+            # display = interpolation between frames only; smoothing belongs to the optimiser and GVHMR
+            size = smooth_resample(baked, baked, factor=display_upsample, fps=fps, smooth=not p.get("placement"))
             print(f"      display smoothing: x{display_upsample} spline keyframes, glb {size / 1e6:.2f} MB")
             p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
             p.pop("align")
@@ -237,6 +272,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         p.pop("_contacts", None)
         p.pop("_cc", None)
         p.pop("_ring", None)
+        p.pop("_gv", None)
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:

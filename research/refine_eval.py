@@ -21,8 +21,8 @@ def metrics(r, kp2d, fps, size):
     dd = np.abs(np.gradient(d)) * fps
     return dict(reproj_px_median=round(float(np.median(err)), 1), reproj_px_p90=round(float(np.percentile(err, 90)), 1),
                 joint_acc_median=round(float(np.median(acc)), 1), joint_acc_p95=round(float(np.percentile(acc, 95)), 1),
-                feet_dist_change_cm_s_median=round(float(np.median(dd[both]) * 100), 1),
-                feet_dist_change_cm_s_p90=round(float(np.percentile(dd[both], 90) * 100), 1))
+                feet_dist_change_cm_s_median=round(float(np.median(dd[both]) * 100), 1) if both.any() else None,
+                feet_dist_change_cm_s_p90=round(float(np.percentile(dd[both], 90) * 100), 1) if both.any() else None)
 
 
 if __name__ == "__main__":

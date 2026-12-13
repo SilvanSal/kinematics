@@ -76,3 +76,96 @@ def selection_image(video_path, tracks, out_path, order=None):
     cv2.putText(img, banner, (20, int(42 * fs * 1.4)), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), 2)
     cv2.imwrite(str(out_path), img)
     return best
+
+
+def _trunks(video, frames, kps, n=6):
+    """Mean colour (Lab) of the trunks: patch between hips and knees, median over up to n good frames."""
+    cap = cv2.VideoCapture(str(video))
+    cols = []
+    for f, k in zip(frames, kps):
+        if len(cols) >= n:
+            break
+        hips, knees = k[[11, 12]], k[[13, 14]]
+        if hips[:, 2].min() < 0.5:
+            continue
+        hm = hips[:, :2].mean(0)
+        down = (knees[:, :2].mean(0) - hm) if knees[:, 2].min() >= 0.3 else np.array([0, np.linalg.norm(hips[0, :2] - hips[1, :2])])
+        c = hm + 0.3 * down
+        r = max(4, int(0.35 * np.linalg.norm(hips[0, :2] - hips[1, :2])))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(f))
+        ok, im = cap.read()
+        if not ok:
+            continue
+        x, y = int(c[0]), int(c[1])
+        patch = im[max(0, y - r):y + r, max(0, x - r):x + r]
+        if patch.size:
+            cols.append(cv2.cvtColor(patch, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0))
+    cap.release()
+    return np.median(cols, 0) if cols else None
+
+
+def _colour_dist(a, b):
+    """Lab distance with brightness down-weighted (zoom / lighting change brightness, not the trunks' colour)."""
+    w = np.array([0.3, 1.0, 1.0])
+    return float(np.linalg.norm((a - b) * w)) if a is not None and b is not None else 1e9
+
+
+def stitch(tracks, tid, exclude, fps, video, max_gap_s=1.5, max_colour=25.0, log=True):
+    """Re-join a fighter whose track broke (referee or the other fighter in front of him, camera cut-away):
+    a track that starts within max_gap_s after this one ends, where it ended, with similar colours (trunks, skin).
+    Gap frames get interpolated boxes and zero-confidence keypoints (flagged 'occluded'). Returns merged ids."""
+    t = tracks[tid]
+    merged = []
+    others = []
+    for o in exclude:
+        if o in tracks:
+            os_ = np.linspace(0, len(tracks[o]["frames"]) - 1, min(24, len(tracks[o]["frames"]))).astype(int)
+            others.append(_trunks(video, tracks[o]["frames"][os_], tracks[o]["kp"][os_], n=12))
+    while True:
+        end = int(t["frames"][-1])
+        lb = t["boxes"][-1]
+        sel = np.linspace(0, len(t["frames"]) - 1, min(24, len(t["frames"]))).astype(int)   # whole track: the
+        ref = _trunks(video, t["frames"][sel], t["kp"][sel], n=12)       # last frames may already be covered
+        best = None
+        for k, c in tracks.items():
+            if k == tid or k in exclude or k in merged:
+                continue
+            st = int(c["frames"][0])
+            if not (end < st <= end + max_gap_s * fps) or len(c["frames"]) < 0.3 * fps:
+                continue
+            b0 = c["boxes"][0]
+            w = max(lb[2] - lb[0], 1.0)
+            dx = abs((b0[0] + b0[2]) / 2 - (lb[0] + lb[2]) / 2) / w
+            if dx > 1.5:
+                continue
+            cs = np.linspace(0, len(c["frames"]) - 1, min(12, len(c["frames"]))).astype(int)
+            cc = _trunks(video, c["frames"][cs], c["kp"][cs])
+            cd = _colour_dist(ref, cc)
+            # must look more like this fighter than like any excluded person (the other fighter)
+            if any(_colour_dist(o_ref, cc) < cd for o_ref in others):
+                continue
+            score = -cd / 25 - 0.3 * dx - 0.3 * (st - end) / fps
+            if cd <= max_colour and (best is None or score > best[0]):
+                best = (score, k, cd, st)
+        if best is None:
+            break
+        _, k, sim, st = best
+        c = tracks[k]
+        gap = np.arange(end + 1, st)
+        if len(gap):
+            fr2 = np.r_[end, st]
+            gb = np.stack([np.interp(gap, fr2, [lb[j], c["boxes"][0][j]]) for j in range(4)], 1)
+            gk = np.zeros((len(gap),) + t["kp"].shape[1:])
+            occ = np.r_[t.get("occluded", np.zeros(len(t["frames"]), bool)), np.ones(len(gap), bool),
+                        np.zeros(len(c["frames"]), bool)]
+        else:
+            gb, gk = np.zeros((0, 4)), np.zeros((0,) + t["kp"].shape[1:])
+            occ = np.r_[t.get("occluded", np.zeros(len(t["frames"]), bool)), np.zeros(len(c["frames"]), bool)]
+        t = {"frames": np.r_[t["frames"], gap, c["frames"]], "boxes": np.r_[t["boxes"], gb, c["boxes"]],
+             "kp": np.r_[t["kp"], gk, c["kp"]], "occluded": occ}
+        merged.append(k)
+        if log:
+            print(f"      track {tid}: continued by track {k} after {len(gap)} hidden frames "
+                  f"({len(gap) / fps:.2f} s, trunks colour difference {sim:.0f})")
+    tracks[tid] = t
+    return merged

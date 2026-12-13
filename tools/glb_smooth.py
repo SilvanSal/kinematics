@@ -45,7 +45,7 @@ def _acc(j, binc, i):
     return np.frombuffer(binc, np.float32, a["count"] * nc, off).reshape(a["count"], nc).astype(float)
 
 
-def smooth_resample(src, dst, factor=3, window=5, order=3, fps=None):
+def smooth_resample(src, dst, factor=3, window=5, order=3, fps=None, smooth=True):
     j, binc = read_glb(src)
     binc = bytearray(binc)
     an = j["animations"][0]
@@ -81,7 +81,9 @@ def smooth_resample(src, dst, factor=3, window=5, order=3, fps=None):
             for i in range(1, len(q)):
                 if np.dot(q[i], q[i - 1]) < 0:
                     q[i] = -q[i]
-            if fps:
+            if not smooth:
+                pass                                                # interpolation only (exact keyframes)
+            elif fps:
                 q = one_euro(q, fps, min_cutoff=1.5, beta=0.6)     # adaptive: quiet when slow, sharp when fast
             elif w >= 5:
                 q = savgol_filter(q, w, min(order, w - 1), axis=0)
@@ -92,7 +94,10 @@ def smooth_resample(src, dst, factor=3, window=5, order=3, fps=None):
                     res[i] = -res[i]
             typ = "VEC4"
         else:
-            v = one_euro(out, fps, min_cutoff=1.0, beta=0.8) if fps else (savgol_filter(out, w, min(order, w - 1), axis=0) if w >= 5 else out)
+            if not smooth:
+                v = out
+            else:
+                v = one_euro(out, fps, min_cutoff=1.0, beta=0.8) if fps else (savgol_filter(out, w, min(order, w - 1), axis=0) if w >= 5 else out)
             res = CubicSpline(t, v, axis=0)(t_new)
             typ = "VEC3"
         smp["output"] = add_accessor(res, typ)

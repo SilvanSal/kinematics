@@ -296,7 +296,8 @@ class Person {
     const idx = Object.fromEntries(names.map((n, i) => [n, i]));
     // foot locking ON THE DISPLAYED BODY: while a foot is planted (image-based contacts), its sole stays fixed on
     // the canvas; the whole body (mesh + points) is shifted by the same per-key offset -> no sliding, one system.
-    const con = this.p.contacts, off = Array.from({ length: M }, () => [0, 0]);
+    // clips placed upstream (ring + GVHMR path + volume separation) are shown EXACTLY as analysed: no display lock
+    const con = this.p.placement ? null : this.p.contacts, off = Array.from({ length: M }, () => [0, 0]);
     if (con && con.length){
       const footPt = (k, s) => { const a = P[k][idx[s + '_heel']], b = P[k][idx[s + '_big_toe']]; return a && b ? [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2] : null; };
       const planted = (k, s) => { const fr = Math.min(con.length - 1, Math.round(k / rate)); return !!con[fr][s === 'l' ? 0 : 1]; };

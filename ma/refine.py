@@ -72,7 +72,7 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
     """r: raw SAM arrays of one person (frames, global_rot, body_pose, hand_pose, shape, scale, cam_t, focal, ...).
     kp2d: (N,17,3) YOLO keypoints (pixels + confidence) for the same frames. size: (width, height) of the video."""
     import roma
-    W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=400.0, psmooth=2.0, contact=5000.0, root=2e-4, plant=2e-3)
+    W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=25.0, psmooth=2.0, contact=5000.0, root=2e-4, plant=2e-3)
     W.update(w or {})
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     head = est.model.head_pose
