@@ -17,6 +17,8 @@ from . import db, events as E, pose3d, quality, render, track, video
 
 # Geometry chain switches, decided by measurement (ma/chaincheck.py, 2026-12-13): both broke the video match
 APPLY_GVHMR_PATH = False
+FEET_ON_CANVAS = False       # moving fighters along their foot ray made the video match worse (15 -> 26-31 px)
+ROPES_RULE = False           # shoving fighters inside the ropes slid Tyson up to 1.7 m off the video (user: moonwalk)
 JOINT_FIT = False            # joint fit with hard foot rules made bodies wobble (user, 2026-12-13): off
 FOOT_LOCK_IN_OPTIMISER = False   # same reason: planted feet are not forced in the optimiser
 WHOLE_BODY_SEPARATION = False
@@ -190,8 +192,8 @@ def main():
                             SM.apply(sk[t_], fps)
                         CC.report("joint fit", sk, list(roles), cam_, tracks, fps)
                     else:
-                        RING.place(sk, list(roles), cam_, ring_info, fps)
-                        CC.report("feet on canvas", sk, list(roles), cam_, tracks, fps)
+                        RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
+                        CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
                             SM.apply(sk[t_], fps)

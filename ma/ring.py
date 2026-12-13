@@ -307,7 +307,7 @@ def world_matrix(ring, cam):
     return M, o
 
 
-def place(sk, tids, cam, ring, fps, log=True):
+def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True):
     """Put every fighter where his feet touch the canvas in the image (depth from the ring, not from SAM's guess).
     The body is shifted along the ray of its lowest foot, so its 2D projection stays (almost) unchanged; frames
     with no foot on the floor are interpolated. Writes ring coordinates into kp3d/xyz/joints/markers."""
@@ -329,6 +329,8 @@ def place(sk, tids, cam, ring, fps, log=True):
         # every frame: a boxer practically always has a foot on the canvas (detected contacts miss many frames,
         # and falling back to SAM's depth there is exactly what made the feet slide). Jumps are short; a running
         # median removes them before light smoothing.
+        if not feet_on_canvas:          # keep SAM's distance to the camera (best video match); only change frame
+            mu = np.ones(n)
         good = np.isfinite(mu) & (mu > 0.2) & (mu < 5)
         idx = np.arange(n)
         mu = np.interp(idx, idx[good], mu[good]) if good.any() else np.ones(n)
@@ -350,7 +352,8 @@ def place(sk, tids, cam, ring, fps, log=True):
             s["markers"] = W(s["markers_cam"])
         s["floor_rot"] = M
         s["ring_M"], s["ring_o"] = M, o
-        inside_ropes(s, o, fps, log=log, name=t)
+        if ropes:
+            inside_ropes(s, o, fps, log=log, name=t)
         s["lens_k"] = k
         s["in_ring"] = True
         s["ring_camera"] = o.tolist()                 # camera position in ring coordinates
