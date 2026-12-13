@@ -41,8 +41,8 @@ def detect(kp, names, fps, frames=None, tol=0.05, min_s=0.1):
         if not v and start is not None:
             if i - start >= max(2, int(min_s * fps)):
                 parts = sorted(p for p, m in touch.items() if m[start:i].any())
-                out.append(dict(frame_start=int(fr[start]), frame_end=int(fr[i - 1]), t_start=round(float(fr[start]) / fps, 2),
-                                parts=parts))
+                out.append(dict(kind="knockdown", frame_start=int(fr[start]), frame_end=int(fr[i - 1]),
+                                t_start=round(float(fr[start]) / fps, 2), parts=parts))
             start = None
     # going down: pelvis close to the canvas (standing / crouching 0.7-1.0 m), even if the touch itself is not seen
     pel = kp[:, [K["l_hip"], K["r_hip"]], 1].mean(1) - foot
@@ -54,7 +54,9 @@ def detect(kp, names, fps, frames=None, tol=0.05, min_s=0.1):
             start = i
         if not v and start is not None:
             if i - start >= max(2, int(min_s * fps)) and not any(o["frame_start"] <= fr[start] <= o["frame_end"] for o in out):
-                out.append(dict(frame_start=int(fr[start]), frame_end=int(fr[i - 1]), t_start=round(float(fr[start]) / fps, 2),
+                # counted as a knockdown whose touch is hidden (referee in front, fighter lost on the canvas)
+                out.append(dict(kind="knockdown (touch hidden)", frame_start=int(fr[start]), frame_end=int(fr[i - 1]),
+                                t_start=round(float(fr[start]) / fps, 2),
                                 parts=["going down (pelvis %.0f cm above the feet)" % (pel[start:i].min() * 100)]))
             start = None
     return out
