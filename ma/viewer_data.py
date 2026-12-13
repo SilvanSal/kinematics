@@ -123,6 +123,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                                                 "frame_end", "confidence")},
                           "flags": ev.get("quality_flags", [])} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        p["unclassified"] = [{k: r[k] for k in ("hand", "frame_start", "frame_peak", "frame_end", "reasons")}
+                             for r in meta[tid].get("rejected", [])]
         if analytics and tid in analytics:
             p["analytics"] = analytics[tid]
         if qa and tid in qa:

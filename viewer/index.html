@@ -59,7 +59,14 @@
   <div id="side">
     <h1>3D movement viewer</h1>
     <div class="row"><select id="clip"></select></div>
-    <div class="tabs"><button id="tab_v" class="on">Viewer</button><button id="tab_a">Analysis</button></div>
+    <div class="tabs"><button id="tab_v" class="on">Viewer</button><button id="tab_a">Analysis</button><button id="tab_l">Labels</button></div>
+    <div id="pane_l" style="display:none">
+      <p class="muted">Play at ¼× and press a key when a punch reaches <b>full extension</b>:<br>
+        <b>J</b> jab · <b>C</b> cross · <b>H</b> lead hook · <b>K</b> rear hook · <b>U</b> lead uppercut · <b>I</b> rear uppercut ·
+        <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the last label</p>
+      <div class="row"><button id="lab_save">Save labels</button><button id="lab_dl">Download JSON</button><span id="lab_status" class="muted"></span></div>
+      <div id="lab_list" style="margin-top:8px"></div>
+    </div>
     <div id="pane_a" style="display:none"></div>
     <div id="pane_v">
     <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
@@ -489,8 +496,39 @@ function renderAnalysis(a){
       <ul class="muted" style="margin:4px 0 0 16px;padding:0">${dq.notes.map(n => `<li>${n}</li>`).join('')}</ul></div>`;
   el.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { seek(+x.dataset.t); });
 }
-$('#tab_v').onclick = () => { $('#pane_v').style.display = ''; $('#pane_a').style.display = 'none'; $('#tab_v').classList.add('on'); $('#tab_a').classList.remove('on'); };
-$('#tab_a').onclick = () => { $('#pane_v').style.display = 'none'; $('#pane_a').style.display = ''; $('#tab_a').classList.add('on'); $('#tab_v').classList.remove('on'); };
+const showTab = k => { for (const x of ['v', 'a', 'l']){ $('#pane_' + x).style.display = x === k ? '' : 'none'; $('#tab_' + x).classList.toggle('on', x === k); } };
+$('#tab_v').onclick = () => showTab('v'); $('#tab_a').onclick = () => showTab('a'); $('#tab_l').onclick = () => showTab('l');
+
+// ---------- manual labels (ground truth for learning punch patterns) ----------
+let LABELS = [], labelClip = null;
+const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
+function renderLabels(){
+  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
+  $('#lab_list').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); LABELS.splice(+a.dataset.del, 1); renderLabels(); });
+  $('#lab_list').querySelectorAll('.ev').forEach(el => el.ondblclick = () => seek(LABELS[+el.dataset.i].t));
+  $('#lab_status').textContent = `${LABELS.length} labels`;
+  // timeline marks
+  const tl = $('#timeline'); tl.querySelectorAll('.lab').forEach(m => m.remove());
+  LABELS.forEach(l => { const m = document.createElement('div'); m.className = 'lab'; m.style.cssText = `position:absolute;top:-6px;width:2px;height:8px;background:#ffd23f;left:${((l.t - tStart) / Math.max(duration - tStart, 1e-6) * 100)}%`; tl.appendChild(m); });
+}
+async function loadLabels(clip){
+  labelClip = clip; LABELS = [];
+  try { const r = await fetch(`/api/labels/${clip}`); if (r.ok) LABELS = (await r.json()).labels || []; } catch {}
+  renderLabels();
+}
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head' }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l'); }
+  else if (k === 'b' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); last.target = 'body'; renderLabels(); }
+  else if (e.key === 'Delete' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); LABELS.splice(LABELS.indexOf(last), 1); renderLabels(); }
+});
+$('#lab_save').onclick = async () => {
+  try { const r = await fetch(`/api/labels/${labelClip}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: LABELS }) });
+    $('#lab_status').textContent = r.ok ? `saved ${LABELS.length} labels` : 'save failed (open the viewer through the app)'; }
+  catch { $('#lab_status').textContent = 'save failed (open the viewer through the app) - use Download JSON'; }
+};
+$('#lab_dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ clip: labelClip, labels: LABELS }, null, 1)], { type: 'application/json' })); a.download = `labels_${labelClip}.json`; a.click(); };
 
 async function loadClip(name){
   data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
@@ -515,7 +553,7 @@ async function loadClip(name){
     const m = document.createElement('div'); m.className = 'qa'; m.style.cssText = `position:absolute;top:30px;height:4px;width:2px;background:${col};left:${pos(f/data.fps)}`; tl.appendChild(m); }));
   document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
   const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);
-  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera(); applyDisplay(); renderAnalysis(a.analytics);
+  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera(); applyDisplay(); renderAnalysis(a.analytics); loadLabels(name);
   seek(tStart);
 }
 

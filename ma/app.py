@@ -219,6 +219,26 @@ def job_log(jid: str):
     return JSONResponse({"log": p.read_text(encoding="utf-8")[-6000:] if p.exists() else ""})
 
 
+class Labels(BaseModel):
+    labels: list[dict]
+
+
+@app.get("/api/labels/{clip}")
+def get_labels(clip: str):
+    p = ROOT / "data" / "labels" / f"{clip}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"clip": clip, "labels": []}
+
+
+@app.post("/api/labels/{clip}")
+def save_labels(clip: str, body: Labels):
+    if not re.fullmatch(r"[\w.-]+", clip):
+        raise HTTPException(400, "bad clip name")
+    p = ROOT / "data" / "labels" / f"{clip}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"clip": clip, "labels": body.labels, "saved": time.time()}, indent=1), encoding="utf-8")
+    return {"ok": True, "n": len(body.labels)}
+
+
 @app.get("/api/fighters")
 def fighters():
     p = ROOT / "data" / "research.json"

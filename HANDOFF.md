@@ -31,6 +31,12 @@
    tutorials with pro 3D ghost + user attempt comparison. Feeds the library panel (step 6).
 8. ✅ v1 DONE (`ma/app.py`, `app/index.html`, `ma/research.py`; user starts it with `python -m ma.app`) **UI input (user asked)**: in the app, "Add clip": paste a link (or upload), choose start/end time(s) on a
    timeline, click athlete/opponent, optional fighter name -> stats lookup, then process. Needs a local server.
+9. **Punch recognition from USER LABELS (decided)**: no more guessed thresholds. Viewer "Labels" tab (keys J/C/H/K/U/I,
+   B body, N not a punch) -> data/labels/<clip>.json via the app -> `python -m ma.learn_punches <clips>`: path
+   (straightness, curvature, direction shares) + elbow (angle, height vs shoulder, flare, forearm pitch) + speed/accel/
+   rotation -> class medians + depth-3 decision tree (data/models/punch_rules.json). Label EVERY punch in a labelled
+   stretch (unlabelled peaks there = "not a punch"). Current rule-based detector has boxing-context gates
+   (guard, timing, forward, trunk lean, hand height) and reports rejected movements as "unclassified".
 User wants short chat messages (save tokens).
 
 ## 1. Read first

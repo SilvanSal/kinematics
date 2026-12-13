@@ -212,7 +212,8 @@ def main():
 
     events_by_tid, combos_by_tid, meta = {}, {}, {}
     for tid in roles:
-        evs, m = E.detect_punches(sk[tid], fps, stance_override=args.stance if roles[tid] == "athlete" else None)
+        evs, m = E.detect_punches(sk[tid], fps, stance_override=args.stance if roles[tid] == "athlete" else None,
+                                  realtime=args.time_base == "realtime")
         from . import body_params, footwork as FW
         evs = body_params.augment(evs, sk[tid], fps)
         evs = QA.flag_events(evs, qa_reports[tid])
@@ -223,6 +224,9 @@ def main():
         print(f"      footwork: {fw['summary']}")
         events_by_tid[tid], meta[tid] = evs, m
         combos_by_tid[tid] = E.combinations(evs)
+        from collections import Counter as _C
+        rj = m.get("rejected", [])
+        print(f"      rejected as non-punch: {len(rj)} ({dict(_C(r for x in rj for r in x['reasons']).most_common(4))})")
         print(f"[5/6] {roles[tid]}: stance {m.get('stance')}, {len(evs)} punches: "
               f"{' '.join(e['token'] for e in evs)} | combos: {[c['tokens'] for c in combos_by_tid[tid]]} "
               f"| flags: {m.get('quality_flags')}")

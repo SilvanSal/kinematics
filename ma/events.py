@@ -89,7 +89,7 @@ def _reach2d(kp, idx, n):
     return reach, arm_px, good
 
 
-def detect_punches(sk, fps, stance_override=None):
+def detect_punches(sk, fps, stance_override=None, realtime=True):
     """sk: dict from pose3d (xyz in metres, body-local). Returns list of event dicts."""
     xyz, frames = sk["xyz"], sk["frames"]
     J = sk.get("J", J_MEDIAPIPE)   # keypoint name -> index (MediaPipe set or MHR70 from SAM 3D Body)
@@ -97,7 +97,7 @@ def detect_punches(sk, fps, stance_override=None):
     if n < 10:
         return [], {}
     seg = CFG["segmentation"]
-    events = []
+    events, rejected = [], []
     kp = sk["kp2d"]
     COCO = {"l": (5, 7, 9), "r": (6, 8, 10)}
     xyz_pre = savgol_filter(xyz, min(_odd(0.2 * fps), n - (1 - n % 2)), 2, axis=0) if n >= 7 else xyz
@@ -145,6 +145,41 @@ def detect_punches(sk, fps, stance_override=None):
             gain = reach[p] - reach[a]
             after = np.where(reach[p:rb + 1] <= reach[p] - 0.7 * gain)[0]
             e = p + int(after[0]) if len(after) else rb
+            # ---- boxing-context gates: is this a punch at all? (otherwise "unclassified motion")
+            nose = xyz_s[:, J["nose"]]
+            reasons = []
+            ext_s, ret_s = (p - a) / fps, (e - p) / fps
+            if not (0.06 <= ext_s <= 0.40):
+                reasons.append(f"extension {ext_s * 1000:.0f} ms outside 60-400 ms")
+            if not len(after) or ret_s > 0.6:
+                reasons.append("fist does not come back within 0.6 s")
+            if np.linalg.norm(W[a] - nose[a]) > 0.42:
+                reasons.append("does not start from the guard (fist far from the head)")
+            g0 = max(0, a - int(1.0 * fps))
+            guard = (np.linalg.norm(xyz_s[g0:a + 1, J["l_wrist"]] - nose[g0:a + 1], axis=1) < 0.45) & \
+                    (np.linalg.norm(xyz_s[g0:a + 1, J["r_wrist"]] - nose[g0:a + 1], axis=1) < 0.45)
+            if guard.mean() < 0.3:
+                reasons.append("no guard held in the second before")
+            if W[p, 1] > nose[p, 1] + 0.08:
+                reasons.append("hand above eye level at extension (raise / stretch)")
+            pel_p = (xyz_s[p, J["l_hip"]] + xyz_s[p, J["r_hip"]]) / 2
+            sh_p = (xyz_s[p, J["l_shoulder"]] + xyz_s[p, J["r_shoulder"]]) / 2
+            sp = sh_p - pel_p
+            lean = np.degrees(np.arccos(np.clip(sp[1] / max(np.linalg.norm(sp), 1e-9), -1, 1)))
+            if lean > 40:
+                reasons.append(f"trunk bent {lean:.0f} deg (> 40)")
+            fwd_a = _h(f_t[a] + fwd)
+            if (W[p] - W[a]) @ fwd_a < 0.05:
+                reasons.append("fist does not travel forward")
+            Wr, Sr = xyz[:, J[f"{side}_wrist"]], xyz[:, J[f"{side}_shoulder"]]     # unsmoothed: keep the speed peak
+            v3 = np.linalg.norm(np.gradient(Wr - Sr, axis=0), axis=1) * fps
+            if realtime and v3[a:p + 1].max() < 1.2:          # draft threshold: calibrate with labelled data
+                reasons.append(f"too slow ({v3[a:p + 1].max():.1f} m/s < 1.2)")
+            if reasons:
+                rejected.append(dict(kind="unclassified", hand=hand, side=side, frame_start=int(frames[a]),
+                                     frame_peak=int(frames[p]), frame_end=int(frames[e]), t_start=frames[a] / fps,
+                                     reasons=reasons))
+                continue
             # body-relative frame at onset
             fw = _h(f_t[a] + fwd)
             lat = np.cross(UP, fw)
@@ -203,7 +238,9 @@ def detect_punches(sk, fps, stance_override=None):
                 descriptor=desc, confidence=conf, params=params,
                 quality_flags=[] if fb[a:e + 1].mean() > 0.8 else ["partial_body"]))
     events.sort(key=lambda ev: ev["t_start"])
-    return events, dict(forward=[float(x) for x in fwd], stance=st, arm_length_m=arm_length(xyz, lead, J), quality_flags=flags)
+    rejected.sort(key=lambda r: r["t_start"])
+    return events, dict(forward=[float(x) for x in fwd], stance=st, arm_length_m=arm_length(xyz, lead, J),
+                        quality_flags=flags, rejected=rejected)
 
 
 def classify(hand, d):
