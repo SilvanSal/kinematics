@@ -72,7 +72,7 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
     """r: raw SAM arrays of one person (frames, global_rot, body_pose, hand_pose, shape, scale, cam_t, focal, ...).
     kp2d: (N,17,3) YOLO keypoints (pixels + confidence) for the same frames. size: (width, height) of the video."""
     import roma
-    W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=400.0, psmooth=2.0, contact=5000.0)
+    W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=400.0, psmooth=2.0, contact=5000.0, root=2e-4, plant=2e-3)
     W.update(w or {})
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     head = est.model.head_pose
@@ -140,21 +140,28 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
         lsm = acc.pow(2).sum(-1).mean()
         prm = torch.cat([d_pose, d_rot], 1)
         lps = (prm[1:] - prm[:-1]).pow(2).mean()
+        # body translation in PHYSICAL units (m/s^2): monocular depth noise -> whole-body vibration
+        tacc = (trans[2:] - 2 * trans[1:-1] + trans[:-2]) * fps * fps
+        lroot = tacc.pow(2).sum(-1).mean()
         # feet
         lc = torch.zeros((), device=dev)
+        lplant = torch.zeros((), device=dev)
         if static_camera:
             for s in "lr":
                 for a, b in runs[s]:
                     ft = kp[a:b, FEET[s]]
                     lc = lc + (ft - ft.mean(0, keepdim=True)).pow(2).sum(-1).mean()
+                    # planted foot velocity in physical units (m/s): must be ~0
+                    lplant = lplant + ((ft[1:] - ft[:-1]) * fps).pow(2).sum(-1).mean()
         else:
             for a, b in both:
                 dl = kp[a:b, FEET["l"]].mean(1) - kp[a:b, FEET["r"]].mean(1)
                 dist = dl.norm(dim=-1)
                 lc = lc + (dist - dist.mean()).pow(2).mean()
         total = (W["d2"] * l2d + W["prior3d"] * lp3 + W["pose"] * lpose + W["smooth"] * lsm + W["psmooth"] * lps
-                 + W["contact"] * lc)
-        return total, dict(d2=float(l2d.detach()), p3=float(lp3.detach()), sm=float(lsm.detach()), c=float(lc.detach()))
+                 + W["contact"] * lc + W["root"] * lroot + W["plant"] * lplant)
+        return total, dict(d2=float(l2d.detach()), p3=float(lp3.detach()), sm=float(lsm.detach()), c=float(lc.detach()),
+                           root=float(lroot.detach()))
 
     hist = []
     for it in range(iters):

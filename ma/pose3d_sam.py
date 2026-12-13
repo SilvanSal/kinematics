@@ -152,3 +152,30 @@ def _floor_rotation(pts):
         return np.eye(3)
     vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
     return np.eye(3) + vx + vx @ vx / (1 + cth)
+
+
+def smooth_translation(s, fps, seconds=0.25):
+    """Monocular depth noise makes the whole body jump toward/away from the camera between frames (vibration).
+    Smooth ONLY the body's translation (cam_t) with a zero-phase filter and move all point sets of the person by the
+    same per-frame offset; the pose itself (punch peaks etc.) is untouched. Idempotent via a flag."""
+    if s.get("translation_smoothed") or "cam_t" not in s or len(s["cam_t"]) < 7:
+        return s
+    n = len(s["cam_t"])
+    w = min(_odd(seconds * fps), n - (1 - n % 2))
+    sm = savgol_filter(s["cam_t"], w, 2, axis=0)
+    d_cam = sm - s["cam_t"]                                        # camera frame (x right, y down, z forward)
+    R = s.get("floor_rot", np.eye(3))
+    d_world = (d_cam * np.array([1.0, -1.0, -1.0])) @ R.T
+    for k in ("kp3d_cam", "markers_cam", "joints_cam"):
+        if k in s:
+            s[k] = s[k] + d_cam[:, None, :]
+    for k in ("kp3d", "joints", "markers"):
+        if k in s and s[k] is not None and len(s[k]) == n:
+            s[k] = s[k] + d_world[:, None, :]
+    if "xyz" in s and s["xyz"] is not s.get("kp3d"):
+        s["xyz"] = s["xyz"] + d_world[:, None, :]
+    else:
+        s["xyz"] = s["kp3d"]
+    s["cam_t"] = sm
+    s["translation_smoothed"] = True
+    return s

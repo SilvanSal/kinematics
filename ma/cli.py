@@ -106,6 +106,14 @@ def main():
         sk = pose3d.lift_tracks(vp, tracks, list(roles), fps)
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
+    if args.backend == "sam3d":
+        # moving camera: smooth the body translation afterwards (no foot pinning to protect);
+        # static camera: the optimiser already smooths translation jointly with the planted-feet constraints
+        from . import pose3d_sam as _ps
+        mot_ = video.camera_motion(vp, shots)
+        if not all(c.get("kind") in ("static", "near-static", "static-assumed") for c in mot_):
+            for tid in roles:
+                sk[tid] = _ps.smooth_translation(sk[tid], fps)
 
     # ---- automatic quality gate: plausibility checks + safe repairs (before anything is measured)
     from . import qa as QA

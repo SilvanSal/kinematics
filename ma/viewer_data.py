@@ -153,8 +153,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         n_ = len(low)
         wdw = max(5, int(0.2 * fps) | 1)
         dy = -(savgol_filter(low, min(wdw, n_ - (1 - n_ % 2)), 2) if n_ >= 7 else low)
-        if p.get("calibrated"):
-            dy = np.zeros(n_)          # calibrated: the floor is known, keep real jumps
+        # (calibrated clips too: feet must never sink below the floor; smoothed, so short hops survive)
         k[..., 1] += dy[:, None]
         # footstep odometry (no sliding): while a foot is planted it must stay on its spot; the body is shifted
         # horizontally each frame by the planted foot's apparent motion (both planted: average). Removes camera
