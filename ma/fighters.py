@@ -16,12 +16,33 @@ CACHE = Path(__file__).resolve().parent.parent / "data" / "fighters.json"
 UA = {"User-Agent": "movement-analysis-research/0.1 (personal sports analysis)"}
 
 
+_last = [0.0]
+
+
+def wiki_get(url, tries=5):
+    """GET with polite pacing (>= 1 s between calls) and exponential backoff on 429/5xx."""
+    import time
+    import urllib.error
+    for k in range(tries):
+        wait = 1.0 - (time.time() - _last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.time()
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503) and k < tries - 1:
+                time.sleep(2 ** (k + 1))
+                continue
+            raise
+
+
 def _wikitext(title):
     q = urllib.parse.urlencode({"action": "parse", "page": title, "prop": "wikitext", "format": "json",
                                 "redirects": 1, "formatversion": 2})
-    req = urllib.request.Request(f"https://en.wikipedia.org/w/api.php?{q}", headers=UA)
-    with urllib.request.urlopen(req, timeout=20) as r:
-        d = json.load(r)
+    d = wiki_get(f"https://en.wikipedia.org/w/api.php?{q}")
     if "error" in d:
         return None, None
     return d["parse"]["wikitext"], d["parse"]["title"]

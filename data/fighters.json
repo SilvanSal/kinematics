@@ -25,5 +25,29 @@
   "nickname": "The Lion",
   "source": "https://en.wikipedia.org/wiki/Lennox_Lewis",
   "ape_index": 1.091
+ },
+ "cus d'amato": {
+  "name": "Cus D'Amato",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Cus_D%27Amato"
+ },
+ "kevin rooney": {
+  "name": "Kevin Rooney",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Kevin_Rooney"
+ },
+ "emanuel steward": {
+  "name": "Emanuel Steward",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": "Manny",
+  "source": "https://en.wikipedia.org/wiki/Emanuel_Steward"
  }
 }

@@ -10,3 +10,8 @@ pandas
 pyyaml
 imageio-ffmpeg
 lap
+fastapi
+uvicorn[standard]
+yt-dlp
+yt-dlp-ejs
+youtube-transcript-api

@@ -1,0 +1,157 @@
+{
+ "mike tyson": {
+  "name": "Mike Tyson",
+  "discipline": "boxing",
+  "height_m": 1.778,
+  "reach_m": 1.803,
+  "stance": "orthodox",
+  "nickname": null,
+  "division": "Heavyweight",
+  "nationality": null,
+  "born": "1966|6|30}}",
+  "record": null,
+  "trainers": [
+   "Cus D'Amato",
+   "Kevin Rooney"
+  ],
+  "styles": {
+   "peek-a-boo": {
+    "mentions": 1,
+    "evidence": [
+     "Tyson also possessed notable defensive abilities, holding his hands high in the peek-a-boo style taught by his mentor Cus D'Amato to slip under and weave around his opponent's punches while timing his own counters and ex"
+    ]
+   },
+   "slugger / power puncher": {
+    "mentions": 1,
+    "evidence": [
+     "Despite criticism of facing underwhelming competition during his run as champion, Tyson's knockout power and intimidation factor made him the sport's most dynamic box-office draw."
+    ]
+   },
+   "jab-heavy": {
+    "mentions": 1,
+    "evidence": [
+     "Tyson reflected on his strongest opponents in ten categories for a 2014 interview with The Ring magazine, including best jab, best defense, fastest hands, fastest feet, best chin, smartest, strongest, best puncher, best "
+    ]
+   },
+   "footwork / movement": {
+    "mentions": 1,
+    "evidence": [
+     "Boxing pundits were predicting a titanic battle of styles, with Tyson's aggressive infighting conflicting with Spinks's skillful out-boxing and footwork."
+    ]
+   },
+   "head movement / defence": {
+    "mentions": 1,
+    "evidence": [
+     "Following Rooney's departure, critics alleged that Tyson began to show less head movement and combination punching."
+    ]
+   }
+  },
+  "source": "https://en.wikipedia.org/wiki/Mike_Tyson",
+  "record_parts": {
+   "wins": "50",
+   "losses": "7",
+   "KO": "44"
+  },
+  "lineage": [
+   {
+    "trainer": "Cus D'Amato",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/Cus_D%27Amato"
+   },
+   {
+    "trainer": "Kevin Rooney",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/Kevin_Rooney"
+   }
+  ]
+ },
+ "emmanuel steward": {
+  "name": "Emanuel Steward",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": "Manny",
+  "division": null,
+  "nationality": null,
+  "born": "1944|7|7|mf=yes}}",
+  "record": null,
+  "trainers": [],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/Emanuel_Steward"
+ },
+ "lennox lewis": {
+  "name": "Lennox Lewis",
+  "discipline": "boxing",
+  "height_m": 1.956,
+  "reach_m": 2.134,
+  "stance": "orthodox",
+  "nickname": "The Lion",
+  "division": "Heavyweight",
+  "nationality": null,
+  "born": "df=yes|1965|9|2}}",
+  "record": null,
+  "trainers": [
+   "Emmanuel Steward"
+  ],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/Lennox_Lewis",
+  "record_parts": {
+   "wins": "41",
+   "losses": "2",
+   "draws": "1",
+   "KO": "32"
+  },
+  "lineage": [
+   {
+    "trainer": "Emmanuel Steward",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/Emanuel_Steward"
+   }
+  ]
+ },
+ "cus d'amato": {
+  "name": "Cus D'Amato",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "division": null,
+  "nationality": null,
+  "born": "1908|01|17|mf=y}}",
+  "record": null,
+  "trainers": [],
+  "styles": {
+   "peek-a-boo": {
+    "mentions": 2,
+    "evidence": [
+     "He was a proponent of the peek-a-boo style of boxing, in which the fighter holds his gloves close to his cheeks and pulls his arms tight against his torso, which was criticized by some because it was believed that an eff",
+     "D'Amato trained him over the next few years, encouraging the use of peek-a-boo style boxing, with the hands in front of the face for more protection."
+    ]
+   },
+   "head movement / defence": {
+    "mentions": 1,
+    "evidence": [
+     "D'Amato was briefly assisted by Teddy Atlas, and later Kevin Rooney, a prot\u00e9g\u00e9 of D'Amato, who emphasized elusive movement."
+    ]
+   }
+  },
+  "source": "https://en.wikipedia.org/wiki/Cus_D%27Amato"
+ },
+ "kevin rooney": {
+  "name": "Kevin Rooney",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "division": null,
+  "nationality": null,
+  "born": null,
+  "record": null,
+  "trainers": [],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/Kevin_Rooney"
+ }
+}

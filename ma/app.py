@@ -1,0 +1,245 @@
+"""Local web app: YouTube link + time range in -> research, download, person picking, full pipeline, 3D viewer out.
+
+Start:   .venv\\Scripts\\python -m ma.app        then open  http://127.0.0.1:8765
+Jobs persist in data/jobs.json; logs in out/<clip>/job.log. Downloaded segments are deleted after a successful run
+(only link + times + derived data are kept); tick "keep video" to keep them.
+Personal analysis only: downloading from YouTube is against its terms of service.
+"""
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+ROOT = Path(__file__).resolve().parent.parent
+JOBS = ROOT / "data" / "jobs.json"
+PY = sys.executable
+app = FastAPI(title="Movement Analysis")
+_lock = threading.Lock()
+
+
+def _load():
+    return json.loads(JOBS.read_text(encoding="utf-8")) if JOBS.exists() else {}
+
+
+def _save(jobs):
+    JOBS.parent.mkdir(parents=True, exist_ok=True)
+    JOBS.write_text(json.dumps(jobs, indent=1), encoding="utf-8")
+
+
+def _update(jid, **kw):
+    with _lock:
+        jobs = _load()
+        jobs[jid].update(kw)
+        jobs[jid]["updated"] = time.time()
+        _save(jobs)
+        return jobs[jid]
+
+
+def _log(jid, msg):
+    job = _load()[jid]
+    p = ROOT / "out" / job["clip"] / "job.log"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(time.strftime("%H:%M:%S ") + msg.rstrip() + "\n")
+
+
+def _tsec(s):
+    """'1:23', '83', '1:02:03' -> seconds"""
+    if s in (None, ""):
+        return None
+    parts = [float(x) for x in str(s).strip().split(":")]
+    v = 0.0
+    for p in parts:
+        v = v * 60 + p
+    return v
+
+
+def _run(jid, args, stage):
+    """Run the pipeline CLI, stream its output into the job log and a short progress line."""
+    _update(jid, stage=stage)
+    proc = subprocess.Popen([PY, "-m", "ma.cli", *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace")
+    for line in proc.stdout:
+        if any(k in line for k in ("[1/6]", "[2/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]", "refine it", "SAM 3D Body: frame",
+                                   "QA ", "calibration", "foot contact", "analytics", "fighter:", "select-only",
+                                   "Error", "Traceback")):
+            _log(jid, line)
+            _update(jid, progress=line.strip()[:200])
+    proc.wait()
+    if proc.returncode:
+        raise RuntimeError(f"pipeline failed in stage '{stage}' (see log)")
+
+
+# ----------------------------------------------------------------------------------------------- job stages
+def stage_prepare(jid):
+    try:
+        job = _load()[jid]
+        import yt_dlp
+        import imageio_ffmpeg
+        from . import research as RS
+        _update(jid, stage="metadata")
+        with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "js_runtimes": {"node": {}}}) as ydl:
+            info = ydl.extract_info(job["url"], download=False)
+        meta = {k: info.get(k) for k in ("title", "uploader", "duration", "upload_date", "webpage_url")}
+        _update(jid, meta=meta)
+        _log(jid, f"video: {meta['title']} ({meta['duration']} s)")
+        # ---- who is it: names given, or guessed from the title -> research (stats, trainers, style tags)
+        _update(jid, stage="research")
+        names = [job.get("athlete_name"), job.get("opponent_name")]
+        guessed = RS.names_from_title(meta.get("title") or "")
+        names = [n or (guessed[i] if i < len(guessed) else None) for i, n in enumerate(names)]
+        fighters = {}
+        for role, n in zip(("athlete", "opponent"), names):
+            if n:
+                try:
+                    p = RS.profile(n)
+                    if p:
+                        fighters[role] = p
+                        _log(jid, f"research {role}: {p['name']} | {p.get('division')} | {p.get('stance')} | "
+                                  f"trainers {p.get('trainers')} | styles {list(p.get('styles', {}))[:4]}")
+                except Exception as e:
+                    _log(jid, f"research failed for {n}: {e}")
+        _update(jid, fighters=fighters, names=names)
+        # ---- download only the requested segment
+        _update(jid, stage="download")
+        vdir = ROOT / "videos"
+        vdir.mkdir(exist_ok=True)
+        out_tmpl = str(vdir / f"{job['clip']}.%(ext)s")
+        opts = {"quiet": True, "js_runtimes": {"node": {}}, "outtmpl": out_tmpl, "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
+                "merge_output_format": "mp4", "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+                "force_keyframes_at_cuts": True}
+        s0, s1 = _tsec(job.get("start")), _tsec(job.get("end"))
+        if s0 is not None or s1 is not None:
+            from yt_dlp.utils import download_range_func
+            opts["download_ranges"] = download_range_func(None, [(s0 or 0, s1 or meta.get("duration") or 1e9)])
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([job["url"]])
+        video = vdir / f"{job['clip']}.mp4"
+        if not video.exists():
+            raise RuntimeError("download produced no mp4")
+        _log(jid, f"downloaded segment -> {video.name} ({video.stat().st_size / 1e6:.1f} MB)")
+        _update(jid, video=str(video.relative_to(ROOT)))
+        # ---- tracking + selection image, then wait for the user's click
+        _run(jid, [str(video), "--select-only"], "tracking")
+        sel = json.loads((ROOT / "out" / job["clip"] / "selection.json").read_text(encoding="utf-8"))
+        _update(jid, stage="needs_selection", selection=sel, progress="pick the athlete (and opponent)")
+    except Exception as e:
+        _log(jid, traceback.format_exc())
+        _update(jid, stage="error", error=str(e))
+
+
+def stage_analyse(jid):
+    try:
+        job = _load()[jid]
+        f = job.get("fighters", {})
+        args = [job["video"], "--backend", "sam3d", "--athlete", str(job["athlete"]),
+                "--time-base", "realtime" if job.get("realtime", True) else "unknown", "--source", job["url"]]
+        if job.get("opponent"):
+            args += ["--opponent", str(job["opponent"])]
+        if f.get("athlete"):
+            args += ["--fighter", f["athlete"]["name"]]
+        if f.get("opponent"):
+            args += ["--opponent-fighter", f["opponent"]["name"]]
+        _run(jid, args, "analysing")
+        _update(jid, stage="exporting")
+        subprocess.run([PY, "-m", "ma.features", job["clip"]], cwd=ROOT, capture_output=True)
+        if not job.get("keep_video"):
+            try:
+                (ROOT / job["video"]).unlink()
+                _log(jid, "video segment deleted (link + times + derived data kept)")
+            except OSError:
+                pass
+        _update(jid, stage="done", progress="ready", viewer=f"/viewer/index.html?clip={job['clip']}")
+    except Exception as e:
+        _log(jid, traceback.format_exc())
+        _update(jid, stage="error", error=str(e))
+
+
+# ----------------------------------------------------------------------------------------------- API
+class NewJob(BaseModel):
+    url: str
+    start: str | None = None
+    end: str | None = None
+    athlete_name: str | None = None
+    opponent_name: str | None = None
+    realtime: bool = True
+    keep_video: bool = False
+
+
+class Pick(BaseModel):
+    athlete: int
+    opponent: int | None = None
+
+
+@app.post("/api/jobs")
+def create_job(j: NewJob):
+    vid = re.search(r"(?:v=|youtu\.be/|shorts/)([\w-]{6,})", j.url)
+    base = f"yt_{vid.group(1) if vid else uuid.uuid4().hex[:8]}"
+    tag = f"_{int(_tsec(j.start) or 0)}-{int(_tsec(j.end) or 0)}" if (j.start or j.end) else ""
+    jid = uuid.uuid4().hex[:10]
+    with _lock:
+        jobs = _load()
+        jobs[jid] = dict(id=jid, clip=base + tag, created=time.time(), stage="queued", **j.model_dump())
+        _save(jobs)
+    threading.Thread(target=stage_prepare, args=(jid,), daemon=True).start()
+    return jobs[jid]
+
+
+@app.post("/api/jobs/{jid}/select")
+def select(jid: str, p: Pick):
+    job = _load().get(jid)
+    if not job or job["stage"] != "needs_selection":
+        raise HTTPException(400, "job is not waiting for a selection")
+    _update(jid, athlete=p.athlete, opponent=p.opponent, stage="queued_analysis")
+    threading.Thread(target=stage_analyse, args=(jid,), daemon=True).start()
+    return _load()[jid]
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    return sorted(_load().values(), key=lambda j: -j["created"])
+
+
+@app.get("/api/jobs/{jid}/log")
+def job_log(jid: str):
+    job = _load().get(jid)
+    if not job:
+        raise HTTPException(404)
+    p = ROOT / "out" / job["clip"] / "job.log"
+    return JSONResponse({"log": p.read_text(encoding="utf-8")[-6000:] if p.exists() else ""})
+
+
+@app.get("/api/fighters")
+def fighters():
+    p = ROOT / "data" / "research.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return (ROOT / "app" / "index.html").read_text(encoding="utf-8")
+
+
+app.mount("/viewer", StaticFiles(directory=ROOT / "viewer"), name="viewer")
+app.mount("/sport_packs", StaticFiles(directory=ROOT / "sport_packs"), name="sport_packs")
+app.mount("/out", StaticFiles(directory=ROOT / "out"), name="out")
+
+
+def main():
+    import uvicorn
+    # resume jobs that were interrupted mid-analysis are left as they are (visible in the list)
+    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

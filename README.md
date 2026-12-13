@@ -8,6 +8,14 @@ recognised actions (punch numbers 1–6) → combinations → parameters → com
 - UI & user journey: [docs/UI_DESIGN.md](docs/UI_DESIGN.md)
 - How Claude sets up a new sport: [sport_packs/_recipe/SETUP_PIPELINE.md](sport_packs/_recipe/SETUP_PIPELINE.md)
 
+## Run the app (YouTube link -> research -> 3D analysis)
+```powershell
+.venv\Scripts\python -m ma.app
+```
+Then open http://127.0.0.1:8765 in Chrome: paste a YouTube link + start/end, optionally fighter names, click
+*Analyse*, pick athlete/opponent on the tracking image, wait, *Open 3D viewer*. Library tab: researched fighters by style.
+Needs Node.js (YouTube extraction). Personal analysis only; segments are deleted after processing unless kept.
+
 ## Run (prototype CLI)
 ```powershell
 .venv\Scripts\python -m ma.cli videos\my_clip.mp4 --time-base realtime          # writes out\my_clip\1_select_person.jpg

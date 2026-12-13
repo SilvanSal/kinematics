@@ -176,16 +176,37 @@ function saveD(){ try { localStorage.setItem('ma_display', JSON.stringify(D)); }
 const jointGroup = new THREE.Group(); scene.add(jointGroup);
 const printGroup = new THREE.Group(); scene.add(printGroup);   // footprints (foot contacts from calibration)
 const camGroup = new THREE.Group(); scene.add(camGroup);       // the recording phone
-const PRINT_GEO = new THREE.CircleGeometry(.055, 24);
+const PRINT_GEO = new THREE.CircleGeometry(.5, 24);
+// footprints = contact phases of the DISPLAYED body: one print per planted run, at the heel-toe position, oriented
+// along the foot and as long as the foot. Shown while planted (bright) and afterwards (fading).
+function footprintsFor(person){
+  if (person._prints) return person._prints;
+  const con = person.p.contacts, mc = person.meshCache, out = [];
+  if (!con || !mc || !('l_heel' in mc.idx)) return (person._prints = out);
+  for (const s of ['l', 'r']){
+    const col = s === 'l' ? 0 : 1; let k0 = null;
+    for (let fr = 0; fr <= con.length; fr++){
+      const on = fr < con.length && con[fr][col];
+      if (on && k0 === null) k0 = fr;
+      if (!on && k0 !== null){
+        const mid = Math.round((k0 + fr - 1) / 2), K = Math.min(mc.M - 1, Math.round(mid * mc.rate));
+        const h = mc.P[K][mc.idx[s + '_heel']], tt = mc.P[K][mc.idx[s + '_big_toe']];
+        out.push({ side: s, t0: (person.p.frames[k0]) / person.fps, t1: (person.p.frames[fr - 1]) / person.fps,
+          x: (h[0] + tt[0]) / 2, z: (h[2] + tt[2]) / 2, yaw: Math.atan2(tt[0] - h[0], tt[2] - h[2]), len: Math.hypot(tt[0] - h[0], tt[2] - h[2]) });
+        k0 = null; } } }
+  return (person._prints = out);
+}
 function drawFootprints(time){
   printGroup.children.forEach(o => o.material.dispose()); printGroup.clear();
-  for (const p of data.people){ if (!p.footprints) continue;
-    for (const fp of p.footprints){ if (fp.t0 > time) continue;
+  for (const person of people){
+    const prints = person.meshCache ? footprintsFor(person) : (person.p.footprints || []).map(fp => ({ ...fp, x: fp.pos[0], z: fp.pos[1], yaw: 0, len: .24 }));
+    for (const fp of prints){ if (fp.t0 > time) continue;
       const age = time - fp.t1, planted = time <= fp.t1;
       const col = trailColor(planted ? 'heel' : 'ankle', fp.side);
       const m = new THREE.Mesh(PRINT_GEO, new THREE.MeshBasicMaterial({ color: col, transparent: true,
-        opacity: planted ? .95 : Math.max(.15, .6 - age * .15), depthWrite: false }));
-      m.rotation.x = -Math.PI/2; m.scale.set(.8, 1.6, 1); m.position.set(fp.pos[0], .004, fp.pos[1]); printGroup.add(m); } }
+        opacity: planted ? .9 : Math.max(.15, .55 - age * .12), depthWrite: false }));
+      m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI / 2, fp.yaw, 0);
+      m.scale.set(Math.max(.07, fp.len * .42), Math.max(.18, fp.len * 1.15), 1); m.position.set(fp.x, .004, fp.z); printGroup.add(m); } }
 }
 function drawCamera(){
   camGroup.clear(); const c = data.camera; if (!c) return;

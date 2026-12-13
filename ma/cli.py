@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--height-m", type=float, default=None, help="athlete's height (fixes the metric scale)")
     ap.add_argument("--fighter", default=None, help="known fighter (athlete): height/reach/stance looked up")
     ap.add_argument("--opponent-fighter", default=None, help="known fighter (opponent)")
+    ap.add_argument("--select-only", action="store_true", help="stop after tracking + person-selection image")
     ap.add_argument("--no-refine", action="store_true", help="skip the per-clip optimisation of SAM's results")
     ap.add_argument("--source", default=None, help="original URL, stored instead of the video")
     args = ap.parse_args()
@@ -71,6 +72,19 @@ def main():
     track.selection_image(vp, tracks, out / "1_select_person.jpg", order)
     print(f"[3/6] {len(tracks)} people tracked -> {out / '1_select_person.jpg'}")
 
+    if args.select_only:
+        people_ = []
+        for rank, tid in enumerate(order[:8]):
+            tr_ = tracks[tid]
+            b_ = tr_["boxes"]
+            people_.append(dict(number=rank + 1, frames=int(len(tr_["frames"])),
+                                coverage=round(len(tr_["frames"]) / max(vi["n_frames"], 1), 2),
+                                mean_height_px=int(np.median(b_[:, 3] - b_[:, 1]))))
+        (out / "selection.json").write_text(json.dumps(dict(image="1_select_person.jpg", people=people_, fps=fps,
+                                                            width=vi["width"], height=vi["height"],
+                                                            shots=len(shots)), indent=1), encoding="utf-8")
+        print(f"      select-only: {len(people_)} candidates -> {out / 'selection.json'}")
+        return
     roles = {order[args.athlete - 1]: "athlete"}
     ath = tracks[order[args.athlete - 1]]
     segs = quality.usable_segments(ath["frames"], quality.full_body_mask(ath["kp"]), fps)

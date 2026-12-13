@@ -29,7 +29,7 @@
    → Techniques & combinations in the style's own numbering (e.g. peek-a-boo) → variants → phases with intention,
    execution, what to think, checkpoints; sources attributed (trainer, fighter, analyst, science); step-by-step
    tutorials with pro 3D ghost + user attempt comparison. Feeds the library panel (step 6).
-8. **UI input (user asked)**: in the app, "Add clip": paste a link (or upload), choose start/end time(s) on a
+8. ✅ v1 DONE (`ma/app.py`, `app/index.html`, `ma/research.py`; user starts it with `python -m ma.app`) **UI input (user asked)**: in the app, "Add clip": paste a link (or upload), choose start/end time(s) on a
    timeline, click athlete/opponent, optional fighter name -> stats lookup, then process. Needs a local server.
 User wants short chat messages (save tokens).
 
