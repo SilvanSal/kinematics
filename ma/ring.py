@@ -204,12 +204,15 @@ def _feet_height(q, F):
 _FLOOR_ROT = [np.eye(3)]
 
 
+FEET_W = 1.0     # weight of the fighters' feet relative to one canvas edge
+
+
 def _resid(q, A, B, half, groups, feet=None):
     x, z = _to_ring_xz(q, A, B)
     out = []
     if feet is not None and len(feet):
         # second witness: the fighters' feet (SAM, scaled to their known heights) stand on this canvas
-        out.append(np.clip(_feet_height(q, feet), -1, 1) / np.sqrt(len(feet)))
+        out.append(FEET_W * np.clip(_feet_height(q, feet), -1, 1) / np.sqrt(len(feet)))
     for name, idx in groups.items():                 # every edge weighs the same, however many pixels it has
         r = {"far": z[idx] + half, "left": x[idx] + half, "right": x[idx] - half}[name]
         out.append(np.nan_to_num(r, nan=3.0) / np.sqrt(len(idx)))
@@ -307,7 +310,7 @@ def world_matrix(ring, cam):
     return M, o
 
 
-def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True):
+def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True, scale_to_canvas=True):
     """Put every fighter where his feet touch the canvas in the image (depth from the ring, not from SAM's guess).
     The body is shifted along the ray of its lowest foot, so its 2D projection stays (almost) unchanged; frames
     with no foot on the floor are interpolated. Writes ring coordinates into kp3d/xyz/joints/markers."""
@@ -329,8 +332,14 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True):
         # every frame: a boxer practically always has a foot on the canvas (detected contacts miss many frames,
         # and falling back to SAM's depth there is exactly what made the feet slide). Jumps are short; a running
         # median removes them before light smoothing.
+        mu_raw = mu.copy()
         if not feet_on_canvas:          # keep SAM's distance to the camera (best video match); only change frame
             mu = np.ones(n)
+        # ONE size factor per fighter for the whole clip: scale him about the camera so his feet stand on the canvas.
+        # Bigger-and-farther looks exactly like smaller-and-closer in the video, so his picture does not change;
+        # it absorbs errors in his assumed height / the lens. (The per-frame version would make him "breathe".)
+        okm = np.isfinite(mu_raw) & (mu_raw > 0.5) & (mu_raw < 2.0)
+        size = float(np.median(mu_raw[okm])) if okm.any() and scale_to_canvas and not feet_on_canvas else 1.0
         good = np.isfinite(mu) & (mu > 0.2) & (mu < 5)
         idx = np.arange(n)
         mu = np.interp(idx, idx[good], mu[good]) if good.any() else np.ones(n)
@@ -341,8 +350,11 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True):
         shift = (mu - 1)[:, None] * F                             # camera coords
         for key in camcomp.CAM_KEYS:
             if key in s:
-                s[key] = fix(s[key]) + shift[:, None, :]
-        s["cam_t"] = fix(s["cam_t"]) + shift
+                s[key] = (fix(s[key]) + shift[:, None, :]) * size
+        s["cam_t"] = (fix(s["cam_t"]) + shift) * size
+        s["size_factor"] = size
+        if "fit" in s:                                            # the joint fit starts from the same scaled body
+            s["fit"] = dict(s["fit"], height_k=s["fit"]["height_k"] * size, cam_t=np.asarray(s["fit"]["cam_t"]) * size)
         W = lambda X: (X * camcomp.TO_UP) @ M.T + o
         s["kp3d"] = W(s["kp3d_cam"])
         s["xyz"] = s["kp3d"]
@@ -359,7 +371,8 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True):
         s["ring_camera"] = o.tolist()                 # camera position in ring coordinates
         if log:
             pel = s["kp3d"][:, [K["l_hip"], K["r_hip"]]].mean(1)
-            print(f"      ring placement ({t}): depth x{np.median(mu):.2f} vs SAM, feet on canvas in {good.mean():.0%} "
+            print(f"      ring placement ({t}): size x{size:.3f} (feet on the canvas, picture unchanged), "
+                  f"feet on canvas in {good.mean():.0%} "
                   f"of frames, pelvis x {pel[:, 0].min():+.1f}..{pel[:, 0].max():+.1f} z {pel[:, 2].min():+.1f}..{pel[:, 2].max():+.1f} m")
 
 
@@ -466,3 +479,26 @@ def inside_ropes(s, cam_pos, fps, ropes=3.05, margin=0.05, log=True, name=""):
               f"of frames -> {np.mean(np.abs(k2).max(axis=(1, 2)) > ropes):.0%}; moved along the line of sight up to "
               f"{np.abs(lam).max() * 100:.0f} cm")
     return int((lam != 0).sum())
+
+
+def ground_snap(s, fps, log=True, name=""):
+    """Feet on the canvas the way the one-person path does it (the 55-105 clip): every frame is moved VERTICALLY so
+    the lowest sole point touches the canvas (smoothed over 0.2 s, so short hops survive). Costs a little video
+    match, but nothing sinks into or floats above the floor."""
+    from scipy.signal import savgol_filter
+    from .pose3d_sam import K
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
+    low = s["kp3d"][:, soles, 1].min(1)
+    n = len(low)
+    w = min(max(5, int(0.2 * fps) | 1), n - (1 - n % 2))
+    dy = -(savgol_filter(low, w, 2) if n >= 7 else low)
+    d = np.zeros((n, 3))
+    d[:, 1] = dy
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d)
+    if log:
+        print(f"      feet on the canvas ({name}): vertical correction median {np.median(np.abs(dy)) * 100:.0f} cm, "
+              f"max {np.abs(dy).max() * 100:.0f} cm")

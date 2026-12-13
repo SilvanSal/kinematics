@@ -19,7 +19,7 @@ from . import db, events as E, pose3d, quality, render, track, video
 APPLY_GVHMR_PATH = False
 FEET_ON_CANVAS = False       # moving fighters along their foot ray made the video match worse (15 -> 26-31 px)
 ROPES_RULE = False           # shoving fighters inside the ropes slid Tyson up to 1.7 m off the video (user: moonwalk)
-JOINT_FIT = True             # joint fit of both fighters, ONLY the no-overlap rule (foot/floor/ropes rules made
+JOINT_FIT = False            # joint fit of both fighters, ONLY the no-overlap rule (foot/floor/ropes rules made
 JOINT_FIT_W = dict(floor=0.0, below=0.0, plant=0.0, ring=0.0)   # bodies wobble -> off), video + posture kept
 FOOT_LOCK_IN_OPTIMISER = False   # same reason: planted feet are not forced in the optimiser
 WHOLE_BODY_SEPARATION = False
@@ -177,6 +177,9 @@ def main():
                 # touch the canvas in the image -> positions relative to the ring, no drifting / moonwalking
                 ring_info = RING.register(vp, tracks, list(roles), cam_, {t_: sk[t_]["frames"] for t_ in roles},
                                           feet=RING.lowest_feet(sk, list(roles))) if cam_ else None
+                if ring_info and not (len(ring_info.get("edges", {})) >= 2 and max(ring_info.get("edge_err_cm", {"x": 99}).values()) < 20):
+                    print("      ring: canvas not clearly recognised -> not used (one-person path as before)")
+                    ring_info = None
                 if ring_info:
                     from . import chaincheck as CC
                     CC.report("ring placement", sk, list(roles), cam_, tracks, fps)
@@ -188,6 +191,8 @@ def main():
                         for t_ in roles:
                             sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
                         JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
+                        for t_ in roles:     # feet on the canvas (vertical), as in the one-person path
+                            RING.ground_snap(sk[t_], fps, name=roles[t_])
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
                             SM.apply(sk[t_], fps)
@@ -195,6 +200,9 @@ def main():
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
                         CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
+                        for t_ in roles:
+                            RING.ground_snap(sk[t_], fps, name=roles[t_])
+                        CC.report("feet on the canvas", sk, list(roles), cam_, tracks, fps)
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
                             SM.apply(sk[t_], fps)

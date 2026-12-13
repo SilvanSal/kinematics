@@ -240,7 +240,7 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             s["cam_t"] = p["trans"].detach().cpu().numpy()
             if W["plant"] > 0:                       # only replace contacts when the fit used its own
                 s["contacts"] = p["contacts"]
-            s["floor_rot"], s["ring_M"], s["ring_o"], s["lens_k"] = M, o, k_lens, k_lens
+            s["floor_rot"], s["ring_M"], s["ring_o"], s["lens_k"] = M, M, o, k_lens
             s["ring_camera"] = o.tolist()
             s["in_ring"] = True
             s["joint_fit"] = dict(seconds=round(time.time() - t0, 1), history=hist)
