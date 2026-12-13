@@ -2,6 +2,23 @@
 
 *Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13 (afternoon).*
 
+## 0. MASTER PLAN (user-confirmed order, 2026-12-13 evening) — execute top to bottom, commit + push after each
+1. **Per-clip optimisation** (`ma/refine.py`): SMPLify-style temporal refinement of SAM output (2D fit, 3D prior,
+   smoothness, fixed shape/scales, foot contacts). Eval: `PYTHONPATH=. python research/refine_eval.py <clip>`.
+   Fixes sliding + leg jitter. Never smooth MHR Euler params directly (wrap at ±180° caused the old root jumps).
+2. **Slow-mo close-up → live mapper**: detect replays/close-ups, match them to the live action by pose-sequence
+   alignment (DTW on view-invariant 3D features), estimate slow-mo factor + offset, fuse data (more samples per
+   punch, e.g. knockouts). v1 + synthetic test, then real broadcast footage.
+3. **Tests on other videos**: steady-cam full-body first (Pexels/own tripod), then broadcast fights.
+4. **Fighter stats lookup step**: for known fighters fetch height/reach (public records, cited) → athlete table →
+   fixed body scale/limb proportions in SAM refinement.
+5. **Deep analytics** (research first): punches thrown/landed-style output stats, distance covered in the ring
+   (e.g. Ali's movement), ring position/centre control, rhythm & bursts, predictability (transition entropy),
+   tells (pre-punch movements), exposure windows, fatigue signatures, profiles that give non-obvious insights.
+6. **Library panel (right side)**: views by style, trainer lineage tree (fighters who became trainers), fighters;
+   comparisons (e.g. Lewis jab vs Klitschko jab: parameters + overlaid 3D ghosts).
+User wants short chat messages (save tokens).
+
 ## 1. Read first
 - [RESEARCH.md](RESEARCH.md): concept, decisions (3D from one phone, DB from pro videos, 3 analysis modes, intention layer, storage, opponent analysis)
 - [docs/UI_DESIGN.md](docs/UI_DESIGN.md): local web app, user journey, menus
