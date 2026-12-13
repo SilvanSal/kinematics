@@ -207,9 +207,16 @@ _FLOOR_ROT = [np.eye(3)]
 FEET_W = 1.0     # weight of the fighters' feet relative to one canvas edge
 
 
-def _resid(q, A, B, half, groups, feet=None):
+ROPES_IN = 3.0   # fighters' feet must be inside the ropes (3.05 m) - a rule for the RING placement
+
+
+def _resid(q, A, B, half, groups, feet=None, inside=None):
     x, z = _to_ring_xz(q, A, B)
     out = []
+    if inside is not None:
+        xi, zi = _to_ring_xz(q, inside[0], inside[1])
+        over = np.nan_to_num(np.maximum(np.abs(xi), np.abs(zi)) - ROPES_IN, nan=0.0)
+        out.append(3.0 * np.maximum(over, 0.0) / np.sqrt(len(xi)))
     if feet is not None and len(feet):
         # second witness: the fighters' feet (SAM, scaled to their known heights) stand on this canvas
         out.append(FEET_W * np.clip(_feet_height(q, feet), -1, 1) / np.sqrt(len(feet)))
@@ -221,7 +228,7 @@ def _resid(q, A, B, half, groups, feet=None):
     return np.concatenate(out)
 
 
-def fit(cam, edges, half=3.65, log=True, feet=None):
+def fit(cam, edges, half=3.65, log=True, feet=None, inside=None):
     """Solve floor tilt, camera height (and lens) and the ring pose from the canvas edges: the far edge plus the
     side edges seen near the corners. Two side edges fix the scale (canvas width = sport pack size); with one
     side edge the camera height from the fighters' feet is kept; with none only the far edge (yaw, depth)."""
@@ -256,13 +263,18 @@ def fit(cam, edges, half=3.65, log=True, feet=None):
     if not both:
         lo[0], hi[0] = -1e-3, 1e-3                     # nothing fixes the lens without two side edges
     p1 = np.clip(p1, lo + 1e-9, hi - 1e-9)
-    best = least_squares(lambda q: _resid(q, A, B, half, groups, feet), p1, bounds=(lo, hi), loss="soft_l1",
+    best = least_squares(lambda q: _resid(q, A, B, half, groups, feet, inside), p1, bounds=(lo, hi), loss="soft_l1",
                          f_scale=0.02, max_nfev=500)
     lk, ax, az, lh, th, cx, cz = best.x
     x, z = _to_ring_xz(best.x, A, B)
     err = {k: float(np.nanmedian(np.abs({"far": z[i] + half, "left": x[i] + half, "right": x[i] - half}[k])) * 100)
            for k, i in groups.items()}
-    out = dict(focal_scale=float(np.exp(lk)), focal=float(cam["focal"] * np.exp(lk)), tilt=[float(ax), float(az)],
+    if inside is not None:
+        xi, zi = _to_ring_xz(best.x, inside[0], inside[1])
+        out_frac = float(np.nanmean(np.maximum(np.abs(xi), np.abs(zi)) > 3.05))
+    else:
+        out_frac = None
+    out = dict(feet_outside_ropes=out_frac, focal_scale=float(np.exp(lk)), focal=float(cam["focal"] * np.exp(lk)), tilt=[float(ax), float(az)],
                cam_height=float(np.exp(lh)), yaw=float(th), center=[float(cx), float(cz)], half=half,
                edges={k: len(i) for k, i in groups.items()}, edge_err_cm=err, n_points=int(len(A)),
                scale_from="two side edges" if both else "fighters' feet (one/no side edge visible)",
@@ -271,7 +283,8 @@ def fit(cam, edges, half=3.65, log=True, feet=None):
         print(f"      ring: edges {out['edges']} -> median error (cm) {', '.join(f'{k} {v:.0f}' for k, v in err.items())}; "
               f"lens x{out['focal_scale']:.2f}, camera {out['cam_height']:.2f} m above the canvas "
               f"(was {h0:.2f}), tilt {np.degrees(ax):+.1f}/{np.degrees(az):+.1f} deg, scale from {out['scale_from']}"
-              + (f"; fighters' feet {out['feet_height_cm']:.0f} cm from the canvas" if out["feet_height_cm"] is not None else ""))
+              + (f"; fighters' feet {out['feet_height_cm']:.0f} cm from the canvas" if out["feet_height_cm"] is not None else "")
+              + (f"; feet outside the ropes {out_frac:.0%}" if out_frac is not None else ""))
     return out
 
 
@@ -287,13 +300,34 @@ def lowest_feet(sk, tids, every=3):
     return np.concatenate(out) if out else None
 
 
-def register(video_path, tracks, tids, cam, frames_by_tid, half=3.65, every=4, log=True, feet=None):
+def foot_rays(sk, tids, cam, every=3):
+    """The fighters' lowest foot per frame as pixel rays (A + k*B form, like the canvas edges): used to keep the
+    RING placed so that every fighter stands inside the ropes (the ring is the less certain estimate)."""
+    from .pose3d_sam import K
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe")]
+    A, B = [], []
+    for t in tids:
+        s = sk[t]
+        fr = np.asarray(s["frames"]).astype(int)[::every]
+        X = s["kp3d_cam"][::every][:, soles]                       # reference camera
+        low = X[np.arange(len(X)), np.argmax(X[..., 1], axis=1)]   # camera y points down: lowest = largest y
+        for f, Xr in zip(fr, low):
+            Xf = cam["R"][f].T @ Xr                                # back into the frame's camera
+            F = cam["focal"] * cam["zoom"][f]
+            a = np.array([F * Xf[0] / Xf[2], F * Xf[1] / Xf[2], 0.0])
+            b = np.array([0.0, 0.0, F])
+            for v, L in ((a, A), (b, B)):
+                L.append(((v @ cam["R"][f].T) * camcomp.TO_UP) @ cam["floor_rot"].T)
+    return (np.array(A), np.array(B)) if A else None
+
+
+def register(video_path, tracks, tids, cam, frames_by_tid, half=3.65, every=4, log=True, feet=None, inside=None):
     edges, ref = collect_edges(video_path, tracks, tids, frames_by_tid, every)
     if not edges:
         if log:
             print("      ring: no canvas found -> fighters stay centred, ring not registered")
         return None
-    r = fit(cam, edges, half, log, feet=feet)
+    r = fit(cam, edges, half, log, feet=feet, inside=inside)
     if r is not None:
         r["canvas_hsv"] = ref.tolist()
     return r
@@ -502,3 +536,46 @@ def ground_snap(s, fps, log=True, name=""):
     if log:
         print(f"      feet on the canvas ({name}): vertical correction median {np.median(np.abs(dy)) * 100:.0f} cm, "
               f"max {np.abs(dy).max() * 100:.0f} cm")
+
+
+FOOTLOCK_TAU = 0.5   # s: how fast the lock lets go back to where the camera saw the fighter (also while planted)
+
+
+def foot_lock(s, fps, log=True, name="", use_image_contacts=False):
+    """Gentle foot lock (the 55-105 / one-person method): while a foot stands on the canvas, the WHOLE body is moved
+    horizontally so that foot stays on its spot; while no foot is planted it relaxes back to where the camera saw it.
+    Only horizontal whole-body shifts: the posture is never bent."""
+    from .viewer_data import footstep_odometry, anchored_odometry
+    from .pose3d_sam import KP_NAMES
+    K = {n: i for i, n in enumerate(KP_NAMES)}
+    k = s["kp3d"][:, :70]
+    n = len(k)
+    # standing foot = the LOWER foot (a boxer steps with the other one); switch only when the other foot has been
+    # clearly lower (> 2 cm) for 3 frames. Plus image-based contacts where available.
+    hl = k[:, [K["l_heel"], K["l_big_toe"]], 1].min(1)
+    hr = k[:, [K["r_heel"], K["r_big_toe"]], 1].min(1)
+    cur, cnt = (0 if hl[0] <= hr[0] else 1), 0
+    con = np.zeros((n, 2), bool)
+    for i in range(n):
+        other = (hr[i] < hl[i] - 0.02) if cur == 0 else (hl[i] < hr[i] - 0.02)
+        cnt = cnt + 1 if other else 0
+        if cnt >= 3:
+            cur, cnt = 1 - cur, 0
+        con[i, cur] = True
+    img = s.get("contacts")
+    if use_image_contacts and img is not None and len(img) == n:
+        con |= np.asarray(img, bool).reshape(n, -1)[:, :2]
+    corr, locked = footstep_odometry(k, K, fps, contacts=con, return_locked=True)
+    import os
+    tau = float(os.environ.get("MA_FOOTLOCK_TAU", FOOTLOCK_TAU))
+    corr = anchored_odometry(corr, locked, fps, tau_free=0.3, tau_planted=tau)
+    d = np.zeros((n, 3))
+    d[:, 0], d[:, 2] = corr[:, 0], corr[:, 1]
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d)
+    if log:
+        print(f"      foot lock ({name}): foot planted in {locked.mean():.0%} of frames, body moved horizontally "
+              f"median {np.median(np.linalg.norm(corr, axis=1)) * 100:.0f} cm, max {np.linalg.norm(corr, axis=1).max() * 100:.0f} cm")
