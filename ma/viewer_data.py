@@ -18,8 +18,10 @@ MHR_PY = ROOT / ".venv-mhr" / "Scripts" / "python.exe"
 def export_glb(person_sk, out_path, fps, lod=3):
     """MHR params of one tracked person -> animated skinned .glb (runs in the py3.12 MHR env)."""
     npz = out_path.with_suffix(".npz")
-    np.savez(npz, model_parameters=person_sk["mhr_params"].astype(np.float32),
-             identity_coeffs=np.asarray(person_sk["shape"], np.float32))
+    # body shape: ALWAYS the athletic template (SAM's per-person shape estimate looks soft/fat on broadcast footage);
+    # size comes from the fighter's known height via the skeleton the mesh is aligned to
+    ident = np.load(ROOT / "models" / "mhr" / "athletic_identity.npy").astype(np.float32)
+    np.savez(npz, model_parameters=person_sk["mhr_params"].astype(np.float32), identity_coeffs=ident)
     r = subprocess.run([str(MHR_PY), str(ROOT / "tools" / "mhr_glb.py"), str(npz), str(out_path),
                         "--fps", str(fps), "--lod", str(lod)], capture_output=True, text=True)
     if r.returncode:
@@ -65,7 +67,7 @@ def align_glb(glb_path, person_sk):
     return {"q": np.round(qs, 5).tolist(), "t": np.round(ts, 4).tolist(), "s": np.round(ss, 4).tolist()}
 
 
-def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6, contacts=None):
+def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6, contacts=None, return_locked=False):
     """Per-frame horizontal correction (N, 2) [dx, dz] that keeps planted feet fixed on the floor."""
     from scipy.signal import savgol_filter
     n = len(k)
@@ -92,14 +94,27 @@ def footstep_odometry(k, K, fps, h_thr=0.04, v_rel_thr=0.6, contacts=None):
         feet[s], planted[s] = f[:, [0, 2]], out
         planted[s + "_v"] = rel_v
     corr = np.zeros((n, 2))
+    locked = np.zeros(n, bool)
     for i in range(1, n):
         cand = [s for s in "lr" if planted[s][i] and planted[s][i - 1]]
         if cand:   # lock the stance foot: the planted foot moving least relative to the body
             s = min(cand, key=lambda q: planted[q + "_v"][i])
             corr[i] = corr[i - 1] + (feet[s][i - 1] - feet[s][i])
+            locked[i] = True
         else:
             corr[i] = corr[i - 1]
-    return corr
+    return (corr, locked) if return_locked else corr
+
+
+def anchored_odometry(corr, locked, fps, tau_free=0.3, tau_planted=3.0):
+    """Foot lock that does not drift away from where the camera saw the person (camera-compensated clips).
+    While a foot is planted the correction follows the lock exactly (no sliding) and relaxes only very slowly;
+    while no foot is planted (stepping, hopping) it relaxes quickly back to 0 = camera position, invisible."""
+    F = np.zeros_like(corr)
+    a_free, a_pl = np.exp(-1 / (tau_free * fps)), np.exp(-1 / (tau_planted * fps))
+    for i in range(1, len(corr)):
+        F[i] = (F[i - 1] + corr[i] - corr[i - 1]) * (a_pl if locked[i] else a_free)
+    return F
 
 
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
@@ -116,7 +131,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         xyz = s["xyz"] + s.get("root", np.zeros((len(s["xyz"]), 3)))[:, None, :]
         if mnames:
             xyz = np.concatenate([xyz, s["markers"]], axis=1)
-        p = dict(_contacts=s.get("contacts"),
+        p = dict(_contacts=s.get("contacts"), _cc=bool(s.get("camera_compensated")),
                  contacts=(np.asarray(s["contacts"]).astype(int).tolist() if s.get("contacts") is not None else None), role=role, frames=[int(f) for f in s["frames"]], stance=meta[tid].get("stance"),
                  forward=meta[tid].get("forward"), kp3d=np.round(xyz, 3).tolist(),
                  events=[{**{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
@@ -163,7 +178,11 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         # footstep odometry (no sliding): while a foot is planted it must stay on its spot; the body is shifted
         # horizontally each frame by the planted foot's apparent motion (both planted: average). Removes camera
         # pans and depth wobble; travel through the room then only comes from steps.
-        dxz = footstep_odometry(k, K0, fps, contacts=p.pop('_contacts', None))
+        dxz, lk = footstep_odometry(k, K0, fps, contacts=p.pop('_contacts', None), return_locked=True)
+        if p.pop("_cc", False):
+            # camera-compensated clip: where the fighters stand (and how far apart) comes from the camera;
+            # the foot lock must not let each fighter drift away on his own
+            dxz = anchored_odometry(dxz, lk, fps)
         k[..., 0] += dxz[:, 0][:, None]
         k[..., 2] += dxz[:, 1][:, None]
         p["kp3d"] = np.round(k, 3).tolist()
@@ -214,6 +233,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p.pop("align")
     for p in people:
         p.pop("_contacts", None)
+        p.pop("_cc", None)
     data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:

@@ -98,6 +98,16 @@ with file:// in the browser pane. The pane has no network: everything must be in
 - Athletic default body: identity from the shirtless boxer (`models/mhr/athletic_identity.npy`); preview
   `screens/5_mhr_body_skin_preview.html`. Realistic procedural gloves `viewer/glove.js`.
 
+## 3e. Broadcast clips (2026-12-13, Tyson vs McNeeley test via the app)
+- `ma/camcomp.py`: moving camera -> pan/tilt/zoom from the background (all tracked people masked), undone for all
+  people together (SAM depth * zoom, rotation into the reference camera), ONE shared floor. SAM depth followed the
+  2.3x zoom exactly (corr 1.00) before; after: constant. Fighter distance now camera-true (4.5 m at round start, 0.6 m clinch).
+- `viewer_data.anchored_odometry`: on compensated clips the foot lock relaxes back to the camera position while
+  no foot is planted (tau 0.3 s; planted 3 s) -> feet locked, fighters don't drift apart. Slide med 4-9 cm/s.
+- Body shape: ALWAYS `models/mhr/athletic_identity.npy` (SAM per-person shape removed, user: "sad fat dummy");
+  size from known height (refine). Preview clips deleted from the viewer.
+- App: bundled ffmpeg (named ffmpeg.exe, on PATH before the first yt-dlp call), retry button, full log on failure.
+
 ## 3c. Automation + display (2026-12-13, late)
 - **QA gate** `ma/qa.py` (runs right after 3D, before calibration/analysis): anatomy (feet above hips/head),
   left/right swaps, teleports (Hampel on body-local joints), speed limits (fist 16 m/s, body 6 m/s), spin

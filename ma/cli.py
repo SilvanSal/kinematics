@@ -98,9 +98,16 @@ def main():
     _mot = video.camera_motion(vp, shots)
     _static = all(c.get("kind") in ("static", "near-static", "static-assumed") for c in _mot)
     contacts = {}
+    T_all = None
+    if not _static:      # camera motion from the background, with EVERY tracked person (fighters, referee) masked out
+        _bb = {}
+        for tr_ in tracks.values():
+            for f_, b_ in zip(tr_["frames"], tr_["boxes"]):
+                _bb.setdefault(int(f_), []).append(b_)
+        T_all = CT.background_transforms(vp, range(1, vi["n_frames"]), _bb)
     for tid in roles:
         trk = tracks[tid]
-        T_ = None if _static else CT.background_transforms(vp, trk["frames"], {int(f): [b] for f, b in zip(trk["frames"], trk["boxes"])})
+        T_ = T_all
         con_, _ = CT.detect(trk["kp"], trk["frames"], trk["boxes"], fps, T_)
         contacts[tid] = {int(f): (bool(con_["l"][i]), bool(con_["r"][i])) for i, f in enumerate(trk["frames"])}
         print(f"      foot contact ({roles[tid]}, image-based{'' if _static else ', camera motion removed'}): "
@@ -141,6 +148,9 @@ def main():
         from . import pose3d_sam as _ps
         mot_ = video.camera_motion(vp, shots)
         if not all(c.get("kind") in ("static", "near-static", "static-assumed") for c in mot_):
+            if T_all is not None:     # undo pan/tilt/zoom for everybody together, then ONE shared floor
+                from . import camcomp
+                camcomp.compensate(sk, list(roles), T_all, vi["n_frames"], vi["width"], vi["height"], shots)
             for tid in roles:
                 sk[tid] = _ps.smooth_translation(sk[tid], fps)
 
