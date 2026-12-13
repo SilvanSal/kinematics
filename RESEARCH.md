@@ -15,6 +15,8 @@
 
 ---
 
+> **Update:** pro sources are mostly historic, low-fps online footage; see [docs/SOURCE_QUALITY.md](docs/SOURCE_QUALITY.md) for source tiers and techniques.
+
 ## 2. The standard pipeline (what everyone converges on)
 
 ```

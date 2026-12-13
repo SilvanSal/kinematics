@@ -112,6 +112,14 @@ Open:
 5. Re-base `ma/events.py` checks on MHR70 keypoints once SAM 3D Body runs (detector already takes a per-skeleton
    name→index map `sk["J"]`; MHR70 names in `ma/pose3d_sam.KP_NAMES`, fists = middle-finger first joints).
 
+## 5a. Source quality (user: "60 fps is not realistic, sources are old online fight videos")
+See `docs/SOURCE_QUALITY.md`: tiers A (own/modern precise) / B (modern broadcast) / C (historic: style & tactics only),
+bob-deinterlacing of TV footage (50/60 fields/s), ring as calibration object for moving cameras (PnP on posts/ropes),
+quality score + uncertainty per event, restoration only for detection never for measurement. TODO: implement
+deinterlace detection in `ma/video.py`, quality score per event, tier field in DB (`clips.tier`, `events.uncertainty`).
+Scene calibration (user idea, own static iPhone): lens from file metadata → floor plane + camera pose from foot contacts
+→ foot-locked root motion in metres (also fixes sliding). Not built yet.
+
 ## 5b. Literature
 `research/literature.md`: Lahkar et al. 2022 (markerless boxing kinematics): trust segment velocities + shoulder/elbow
 flex-ext; don't score wrist angles / twist rotations; thorax→upper arm→forearm→hand peak velocities as kinetic-chain metric;
