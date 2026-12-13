@@ -76,6 +76,9 @@
         <button data-l="j">Jab (J)</button><button data-l="c">Cross (C)</button><button data-l="h">Lead hook (H)</button>
         <button data-l="k">Rear hook (K)</button><button data-l="u">Lead upper (U)</button><button data-l="i">Rear upper (I)</button>
         <button data-l="n">Not a punch (N)</button><button data-l="b">→ to the body (B)</button></div>
+      <div class="muted" style="margin:6px 0 2px">Outcome of the nearest punch:</div>
+      <div id="lab_out" style="display:flex;flex-wrap:wrap;gap:4px">
+        <button data-o="landed">Landed (1)</button><button data-o="blocked">Blocked (2)</button><button data-o="missed">Missed (3)</button></div>
       <div id="lab_vid_note" class="muted" style="display:none">Video not kept for this clip: tick "keep video" in the app to label next to the real footage.</div>
       <div class="row"><button id="lab_save">Save labels</button><button id="lab_dl">Download JSON</button><span id="lab_status" class="muted"></span></div>
       <div id="lab_list" style="margin-top:8px"></div>
@@ -556,7 +559,7 @@ function syncVideo(){          // 3D moved by the user (slider, timeline, frame 
 }
 const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
 function renderLabels(){
-  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b> <span class="muted">${l.role || 'athlete'}</span></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
+  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b>${l.outcome ? ' · ' + l.outcome : ''} <span class="muted">${l.role || 'athlete'}</span></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
   $('#lab_list').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); LABELS.splice(+a.dataset.del, 1); renderLabels(); });
   $('#lab_list').querySelectorAll('.ev').forEach(el => el.ondblclick = () => seek(LABELS[+el.dataset.i].t));
   $('#lab_status').textContent = `${LABELS.length} labels`;
@@ -578,6 +581,10 @@ function labelKey(k){
   if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); return; }
   if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l');
     $('#lab_status').textContent = `${LKEY[k].replace('_', ' ')} (${LROLE}) at ${t.toFixed(2)} s added - not saved yet`; }
+  else if ({ '1': 'landed', '2': 'blocked', '3': 'missed' }[k] && LABELS.length){
+    const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a);
+    last.outcome = { '1': 'landed', '2': 'blocked', '3': 'missed' }[k]; renderLabels();
+    $('#lab_status').textContent = `${last.label} at ${last.t.toFixed(2)} s: ${last.outcome} - not saved yet`; }
   else if (k === 'b' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); last.target = 'body'; renderLabels(); }
   else if (k === 'delete' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); LABELS.splice(LABELS.indexOf(last), 1); renderLabels(); }
 }
@@ -586,6 +593,7 @@ addEventListener('keydown', e => {
   labelKey(e.key.toLowerCase());
 });
 document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
+document.querySelectorAll('#lab_out [data-o]').forEach(b => b.onclick = () => { labelKey({ landed: '1', blocked: '2', missed: '3' }[b.dataset.o]); b.blur(); });
 let stepTarget = null;            // frame to land on after a pause triggered by a frame step / slider
 function goFrame(k){
   const v = $('#lab_vid');

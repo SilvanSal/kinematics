@@ -19,7 +19,8 @@ from . import db, events as E, pose3d, quality, render, track, video
 APPLY_GVHMR_PATH = False
 FEET_ON_CANVAS = False       # moving fighters along their foot ray made the video match worse (15 -> 26-31 px)
 ROPES_RULE = False           # shoving fighters inside the ropes slid Tyson up to 1.7 m off the video (user: moonwalk)
-JOINT_FIT = False            # joint fit with hard foot rules made bodies wobble (user, 2026-12-13): off
+JOINT_FIT = True             # joint fit of both fighters, ONLY the no-overlap rule (foot/floor/ropes rules made
+JOINT_FIT_W = dict(floor=0.0, below=0.0, plant=0.0, ring=0.0)   # bodies wobble -> off), video + posture kept
 FOOT_LOCK_IN_OPTIMISER = False   # same reason: planted feet are not forced in the optimiser
 WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
@@ -186,7 +187,7 @@ def main():
                         lmt_ = LMK.load()
                         for t_ in roles:
                             sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
-                        JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps)
+                        JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
                             SM.apply(sk[t_], fps)

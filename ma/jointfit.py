@@ -24,7 +24,7 @@ import torch
 from . import camcomp
 from .refine import COCO_TO_MHR70, COCO_W, FEET, _rotvec_to_mat, _runs
 
-ROPES = 3.0                                   # m from the ring centre: inside the ropes (3.05) with a small margin
+ROPES = 2.95                                   # m from the ring centre: inside the ropes (3.05) with a small margin
 # capsules on MHR70 keypoints: (a, b, radius m); a pair of indices is averaged when given as a tuple
 CAPS = [((9, 10), (5, 6), 0.15),              # torso: pelvis -> shoulder centre
         ((3, 4), (3, 4), 0.11),               # head: between the ears
@@ -65,7 +65,7 @@ def _capsules(kp):
 def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=None):
     from .ring import world_matrix
     W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=25.0, root=2e-4, floor=200.0, below=2000.0, plant=5000.0,
-             ring=2000.0, volume=4000.0)
+             ring=1e5, volume=4000.0)
     W.update(w or {})
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     T = lambda x: torch.as_tensor(np.asarray(x), dtype=torch.float32, device=dev)
@@ -132,9 +132,19 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             win = min(max(5, int(0.2 * fps) | 1), p["N"] - (1 - p["N"] % 2))
             sp = {q: np.linalg.norm(np.gradient(savgol_filter(ft[q][:, [0, 2]], win, 2, axis=0), axis=0), axis=1) * fps
                   if p["N"] >= 7 else np.zeros(p["N"]) for q in "lr"}
-            lower_l = ft["l"][:, 1] <= ft["r"][:, 1]
+            # standing foot = the lower foot (a boxer steps with the OTHER foot); switch only when the other foot has
+            # been clearly lower (> 2 cm) for 3 frames, so the stance does not flicker
+            hl, hr = ft["l"][:, 1], ft["r"][:, 1]
+            stand = np.zeros(p["N"], int)                 # 0 = left, 1 = right
+            cur, cnt = (0 if hl[0] <= hr[0] else 1), 0
+            for i in range(p["N"]):
+                other_lower = (hr[i] < hl[i] - 0.02) if cur == 0 else (hl[i] < hr[i] - 0.02)
+                cnt = cnt + 1 if other_lower else 0
+                if cnt >= 3:
+                    cur, cnt = 1 - cur, 0
+                stand[i] = cur
             img = np.asarray(sk[t].get("contacts", np.zeros((p["N"], 2))), bool).reshape(p["N"], -1)
-            con = {"l": (lower_l & (sp["l"] < 0.8)) | img[:, 0], "r": (~lower_l & (sp["r"] < 0.8)) | img[:, 1]}
+            con = {"l": (stand == 0) | img[:, 0], "r": (stand == 1) | img[:, 1]}
             p["runs"] = {q: _runs(con[q]) for q in "lr"}
             p["contacts"] = np.stack([con["l"], con["r"]], 1)
     # common frames of the two fighters (for the volume term)
@@ -228,7 +238,8 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
                 s["markers"], s["markers_cam"] = Wm.cpu().numpy(), Xm.cpu().numpy()
             s["mhr_params"] = o_["params"].cpu().numpy()
             s["cam_t"] = p["trans"].detach().cpu().numpy()
-            s["contacts"] = p["contacts"]
+            if W["plant"] > 0:                       # only replace contacts when the fit used its own
+                s["contacts"] = p["contacts"]
             s["floor_rot"], s["ring_M"], s["ring_o"], s["lens_k"] = M, o, k_lens, k_lens
             s["ring_camera"] = o.tolist()
             s["in_ring"] = True

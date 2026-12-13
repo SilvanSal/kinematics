@@ -124,6 +124,7 @@ def _rows_for(clip, role, labels, X, J, fps, frames, fwd, window_s):
             used.add(best[1])
             s, a, p = cands[best[1]]
             rows.append(dict(clip=clip, role=role, side=s, frame=int(frames[p]), label=lb["label"], target=lb.get("target"),
+                             outcome=lb.get("outcome"), **outcome_features(clip, role, int(frames[p]), s, fps),
                              **measure(X, J, fps, s, a, p, fwd)))
         # the labelled stretch: from the first to the last label of this fighter (+-1 s)
         lo, hi = min(l["frame"] for l in labels) - fps, max(l["frame"] for l in labels) + fps
@@ -169,3 +170,58 @@ def learn(clips):
 
 if __name__ == "__main__":
     learn(sys.argv[1:])
+
+
+# ---------------------------------------------------------------------------------------------- outcome evidence
+def outcome_features(clip, role, frame, side, fps=None):
+    """Evidence whether a punch landed, was blocked or missed (3D, both fighters):
+    glove_target_cm  closest gap between the punching glove and the opponent's head or torso (+/- 0.1 s)
+    glove_guard_cm   closest gap between the glove and the opponent's gloves / forearms (his guard)
+    head_jolt        opponent's peak head turn speed in the 0.3 s after, relative to the 0.5 s before
+    head_shift_cm    how far his head moves relative to his own torso in the 0.3 s after
+    Gaps are surface to surface (capsules); negative = touching / overlapping."""
+    from . import collide as C
+    d = json.loads((ROOT / "viewer" / "data" / f"{clip}.json").read_text(encoding="utf-8"))
+    me = next((q for q in d["people"] if q["role"] == role), None)
+    op = next((q for q in d["people"] if q["role"] != role), None)
+    if me is None or op is None:
+        return {}
+    fps = fps or d["fps"]
+    J = {n: i for i, n in enumerate(d["kp_names"])}
+    J.setdefault("l_fist", J.get("l_hand_9")); J.setdefault("r_fist", J.get("r_hand_9"))
+    fa = {int(f): i for i, f in enumerate(me["frames"])}
+    fb = {int(f): i for i, f in enumerate(op["frames"])}
+    w = int(round(0.1 * fps))
+    com = [f for f in range(frame - w, frame + w + 1) if f in fa and f in fb]
+    if not com:
+        return {}
+    A, B = np.array(me["kp3d"]), np.array(op["kp3d"])
+    PA = C.points(A[[fa[f] for f in com]], J)
+    PB = C.points(B[[fb[f] for f in com]], J)
+    g = PA[f"{side}_fist"]
+    caps = {c[0]: c for c in C.CAPSULES}
+
+    def gap(names):
+        best = np.inf
+        for n in names:
+            _, a0, a1, r = caps[n]
+            dd = C.seg_dist(g, g, PB[a0], PB[a1]) - r - caps[f"{side}_glove"][3]
+            best = min(best, float(dd.min()))
+        return best * 100
+    out = dict(glove_target_cm=gap(["head", "torso"]), glove_guard_cm=gap(["l_glove", "r_glove", "l_forearm", "r_forearm"]))
+    # target reaction
+    after = [f for f in range(frame, frame + int(0.3 * fps)) if f in fb]
+    before = [f for f in range(frame - int(0.5 * fps), frame) if f in fb]
+    if len(after) > 2 and len(before) > 2:
+        def head_dir(fs):
+            K = B[[fb[f] for f in fs]]
+            em = (K[:, J["l_ear"]] + K[:, J["r_ear"]]) / 2
+            v = K[:, J["nose"]] - em
+            return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9), em, (K[:, J["l_shoulder"]] + K[:, J["r_shoulder"]]) / 2
+        spd = lambda v: np.degrees(np.arccos(np.clip((v[1:] * v[:-1]).sum(1), -1, 1))) * fps
+        va, ea, na = head_dir(after)
+        vb, _, _ = head_dir(before)
+        out["head_jolt"] = float(spd(va).max() / max(np.median(spd(vb)), 30.0))
+        rel = ea - na
+        out["head_shift_cm"] = float(np.linalg.norm(rel - rel[0], axis=1).max() * 100)
+    return out
