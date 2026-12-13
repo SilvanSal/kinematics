@@ -11,6 +11,11 @@ Per person and frame (one table per clip, columns named, saved as compressed npz
   ang.<a>-<b>-<c>                angle at b (deg)
   seg.<a>><b>.{yaw,pitch}        segment orientation in the body frame (deg)
   rot.{pelvis,chest,head}.yaw    rotation of body parts in the ROOM (deg) - chest-pelvis separation etc.
+  axis.pelvis.{yaw,tilt_forward,tilt_side}   anatomical pelvis frame (ASIS + sacrum): turn, anterior/posterior tilt
+                                 (tuck), obliquity (hip drop)
+  axis.torso.{yaw,lean_forward,lean_side}    trunk axis (pelvis -> sternum/C7) + shoulder line: turn, lean, side bend
+  axis.sep.{yaw,forward,side}    torso relative to pelvis (X-factor, trunk flexion, lateral flexion)
+  axis.hinge.{l,r}               hip hinge: trunk vs thigh (sitting back); axis.hips_back: pelvis behind feet-shoulder line
   vel.* / acc.* / jerk.*         time derivatives (per second) of pos.*, rel.*.d and ang.* (Savitzky-Golay)
 Any other pair is computable on demand from pos.* (all points are stored), so pattern mining can use everything.
 
@@ -99,6 +104,48 @@ def build(X, names, fps):
         u, w = X[:, J[a]] - X[:, J[b]], X[:, J[c]] - X[:, J[b]]
         cos = (u * w).sum(1) / np.maximum(np.linalg.norm(u, axis=1) * np.linalg.norm(w, axis=1), 1e-9)
         add(f"ang.{a}-{b}-{c}", np.degrees(np.arccos(np.clip(cos, -1, 1))))
+    # ---- body axes (boxing "partial patterns"): pelvis + torso orientation, hinge, separation
+    def frame_angles(right, up_vec):
+        """yaw (turn), pitch (forward tilt +), roll (side tilt +: right side down) of a body part in the room."""
+        r = right / np.maximum(np.linalg.norm(right, axis=1, keepdims=True), 1e-9)
+        u = up_vec - (up_vec * r).sum(1, keepdims=True) * r
+        u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
+        f = np.cross(u, r)                                   # forward = up x right (right = person's right)
+        yaw = np.degrees(np.unwrap(np.arctan2(f[:, 0], f[:, 2])))
+        pitch = np.degrees(np.arcsin(np.clip(-f[:, 1], -1, 1)))         # forward tilt (face/front pointing down)
+        roll = np.degrees(np.arcsin(np.clip(-r[:, 1], -1, 1)))          # right side lower = positive
+        return yaw, pitch, roll
+    if all(k in J for k in ("m_l_asis", "m_r_asis", "m_sacrum")):
+        asis = (X[:, J["m_l_asis"]] + X[:, J["m_r_asis"]]) / 2
+        p_right = X[:, J["m_r_asis"]] - X[:, J["m_l_asis"]]
+        # pelvis "up" = perpendicular to the plane through both ASIS and the sacrum (anatomical pelvis frame)
+        p_fwd = asis - X[:, J["m_sacrum"]]
+        p_up = np.cross(p_fwd, p_right)
+        p_up *= np.sign(p_up[:, 1:2] + 1e-9)
+        yaw, pitch, roll = frame_angles(p_right, p_up)
+        add("axis.pelvis.yaw", yaw)
+        add("axis.pelvis.tilt_forward", pitch)       # anterior tilt + / posterior (tucked) -
+        add("axis.pelvis.tilt_side", roll)           # pelvic obliquity (hip drop)
+        if all(k in J for k in ("m_sternum_notch", "m_c7", "m_l_acromion", "m_r_acromion")):
+            top = (X[:, J["m_sternum_notch"]] + X[:, J["m_c7"]]) / 2
+            spine = top - (X[:, J["l_hip"]] + X[:, J["r_hip"]]) / 2
+            t_right = X[:, J["m_r_acromion"]] - X[:, J["m_l_acromion"]]
+            tyaw, tpitch, troll = frame_angles(t_right, spine)
+            add("axis.torso.yaw", tyaw)
+            add("axis.torso.lean_forward", tpitch)  # trunk inclination toward the front
+            add("axis.torso.lean_side", troll)       # side bend (e.g. slips)
+            add("axis.sep.yaw", tyaw - yaw)          # torso vs pelvis rotation (X-factor)
+            add("axis.sep.forward", tpitch - pitch)  # trunk flexion relative to the pelvis
+            add("axis.sep.side", troll - roll)       # lateral flexion relative to the pelvis
+            # hip hinge ("sitting back", bottom pushed back): angle between trunk axis and thigh, both sides
+            for s in "lr":
+                thigh = X[:, J[f"{s}_knee"]] - X[:, J[f"{s}_hip"]]
+                cos = (-(spine) * thigh).sum(1) / np.maximum(np.linalg.norm(spine, axis=1) * np.linalg.norm(thigh, axis=1), 1e-9)
+                add(f"axis.hinge.{s}", 180 - np.degrees(np.arccos(np.clip(cos, -1, 1))))
+            # hips pushed back: horizontal offset of the pelvis behind the line feet->shoulders
+            feet = (X[:, J["l_ankle"]] + X[:, J["r_ankle"]]) / 2
+            fwd_h = np.stack([np.sin(np.radians(yaw)), np.zeros(len(yaw)), np.cos(np.radians(yaw))], 1)
+            add("axis.hips_back", -((asis - feet) * fwd_h).sum(1) + ((top - feet) * fwd_h).sum(1))
     for part, (l, r) in {"pelvis": ("l_hip", "r_hip"), "chest": ("l_shoulder", "r_shoulder"),
                          "head": ("m_l_temple", "m_r_temple")}.items():
         if l in J and r in J:
@@ -108,7 +155,7 @@ def build(X, names, fps):
     # derivatives of body-frame positions, distances, angles, rotations
     n = len(M)
     w = min(max(5, int(0.1 * fps) | 1), n - (1 - n % 2)) if n >= 5 else 0
-    der_idx = [i for i, c in enumerate(cols) if c.startswith(("pos.", "ang.", "rot.")) or c.endswith(".d")]
+    der_idx = [i for i, c in enumerate(cols) if c.startswith(("pos.", "ang.", "rot.", "axis.")) or c.endswith(".d")]
     if w:
         D = M[:, der_idx]
         for order, tag in ((1, "vel"), (2, "acc"), (3, "jerk")):

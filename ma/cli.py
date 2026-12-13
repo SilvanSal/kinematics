@@ -132,14 +132,39 @@ def main():
         focal = args.focal_px or CAL.focal_from_metadata(vp, vi["width"], vi["height"])
         for tid in roles:
             s_ = sk[tid]
+            n_kp = None
+            if "kp3d_cam" in s_ and "floor_rot" in s_:
+                # older caches: reconstruct camera-frame joints/landmarks by inverting the stored world transform
+                up_ = np.array([1.0, -1.0, -1.0])
+                kw = (s_["kp3d_cam"] * up_) @ s_["floor_rot"].T
+                fy = float(np.median(kw[..., 1] - s_["kp3d"][..., 1]))
+                inv = lambda W_: ((W_ + np.array([0, fy, 0])) @ s_["floor_rot"]) * up_
+                if "joints_cam" not in s_ and "joints" in s_:
+                    s_["joints_cam"] = inv(s_["joints"])
+                if "markers_cam" not in s_ and "markers" in s_:
+                    s_["markers_cam"] = inv(s_["markers"])
             if "kp3d_cam" in s_:      # SAM 3D Body: translation already estimated
                 names3, X3, has_t = list(s_["J"]), s_["kp3d_cam"], True
+                n_kp = X3.shape[1]
+                n_mk = 0
+                if "markers_cam" in s_:   # landmarks + MHR joints go through the SAME transform as the keypoints
+                    names3 = names3 + [f"m_{m}" for m in s_["marker_names"]]
+                    X3 = np.concatenate([X3, s_["markers_cam"]], axis=1)
+                    n_mk = s_["markers_cam"].shape[1]
+                if "joints_cam" in s_:    # (the mesh is aligned to these joints)
+                    names3 = names3 + [f"j_{i}" for i in range(s_["joints_cam"].shape[1])]
+                    X3 = np.concatenate([X3, s_["joints_cam"]], axis=1)
             else:                     # MediaPipe placeholder: camera-oriented, hip-centred
                 names3, X3, has_t = pose3d.NAMES, s_["xyz"] * np.array([1, -1, -1]), False
             res_ = CAL.calibrate(X3, names3, s_["kp2d"], fps, vi["width"], vi["height"], focal_px=focal,
                                  athlete_height_m=args.height_m if roles[tid] == "athlete" else None,
                                  has_translation=has_t)
-            s_["xyz"] = res_["xyz_world"]
+            Wd = res_["xyz_world"]
+            s_["xyz"] = Wd[:, :n_kp] if n_kp else Wd
+            if n_kp and n_mk:
+                s_["markers"] = Wd[:, n_kp:n_kp + n_mk]
+            if n_kp and "joints_cam" in s_:
+                s_["joints"] = Wd[:, n_kp + n_mk:]
             s_["root"] = np.zeros((len(s_["xyz"]), 3))
             calib[tid] = res_
         (out / "calibration.json").write_text(json.dumps({roles[t_]: {k: v for k, v in c_.items()

@@ -161,6 +161,12 @@ function legend(){
 // ---------- people ----------
 let LANDMARKS = null;
 let data, people = [], t = 0, duration = 1, tStart = 0, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
+class Pool {            // reusable scene objects: per frame begin() -> get() ... -> end() hides the unused ones
+  constructor(group, make){ this.group = group; this.make = make; this.items = []; this.i = 0; }
+  begin(){ this.i = 0; }
+  get(){ let o = this.items[this.i]; if (!o){ o = this.make(); this.items.push(o); this.group.add(o); } o.visible = true; this.i++; return o; }
+  end(){ for (let k = this.i; k < this.items.length; k++) this.items[k].visible = false; }
+}
 const trailGroup = new THREE.Group(); scene.add(trailGroup);
 const skelGroup = new THREE.Group(); scene.add(skelGroup);      // stick figure
 const overlayGroup = new THREE.Group(); scene.add(overlayGroup); // angles, centre of mass
@@ -170,13 +176,14 @@ function saveD(){ try { localStorage.setItem('ma_display', JSON.stringify(D)); }
 const jointGroup = new THREE.Group(); scene.add(jointGroup);
 const printGroup = new THREE.Group(); scene.add(printGroup);   // footprints (foot contacts from calibration)
 const camGroup = new THREE.Group(); scene.add(camGroup);       // the recording phone
+const PRINT_GEO = new THREE.CircleGeometry(.055, 24);
 function drawFootprints(time){
-  printGroup.clear();
+  printGroup.children.forEach(o => o.material.dispose()); printGroup.clear();
   for (const p of data.people){ if (!p.footprints) continue;
     for (const fp of p.footprints){ if (fp.t0 > time) continue;
       const age = time - fp.t1, planted = time <= fp.t1;
       const col = trailColor(planted ? 'heel' : 'ankle', fp.side);
-      const m = new THREE.Mesh(new THREE.CircleGeometry(.055, 24), new THREE.MeshBasicMaterial({ color: col, transparent: true,
+      const m = new THREE.Mesh(PRINT_GEO, new THREE.MeshBasicMaterial({ color: col, transparent: true,
         opacity: planted ? .95 : Math.max(.15, .6 - age * .15), depthWrite: false }));
       m.rotation.x = -Math.PI/2; m.scale.set(.8, 1.6, 1); m.position.set(fp.pos[0], .004, fp.pos[1]); printGroup.add(m); } }
 }
@@ -236,10 +243,12 @@ class Person {
         attachGlove(w, kl, tl, makeGlove()); } }
   }
   fidx(time){ return Math.max(0, Math.min(this.n - 1, (time - this.t0) * this.fps)); }
-  kp(name, f){
-    const i = this.K[name], a = Math.floor(f), b = Math.min(this.n - 1, a + 1), w = f - a;
-    const A = this.p.kp3d[a][i], B = this.p.kp3d[b][i];
-    return new THREE.Vector3(A[0] + (B[0]-A[0])*w, A[1] + (B[1]-A[1])*w, A[2] + (B[2]-A[2])*w);
+  kp(name, f, out = new THREE.Vector3()){
+    // Catmull-Rom spline through the video frames: continuous velocity (no speed jumps at keyframes)
+    const i = this.K[name], n = this.n, a = Math.floor(f), w = f - a, c = k => this.p.kp3d[Math.max(0, Math.min(n - 1, k))][i];
+    const P0 = c(a - 1), P1 = c(a), P2 = c(a + 1), P3 = c(a + 2), w2 = w * w, w3 = w2 * w;
+    const cr = k => .5 * (2 * P1[k] + (-P0[k] + P2[k]) * w + (2 * P0[k] - 5 * P1[k] + 4 * P2[k] - P3[k]) * w2 + (-P0[k] + 3 * P1[k] - 3 * P2[k] + P3[k]) * w3);
+    return out.set(cr(0), cr(1), cr(2));
   }
   update(time){
     const f = this.fidx(time);
@@ -271,15 +280,14 @@ function drawTrails(person, f){
     if (D.tpunch && ARMPARTS.has(part)){ if (!ev) continue; from = p.frames.indexOf(ev.frame_start);
       names = names.filter(n => n.replace(/^m_/, '')[0] === ev.side || names.length === 1); }
     for (const name of names){ if (!(name in person.K)) continue;
-      const pts = []; for (let k = from; k < f; k += 0.125) pts.push(person.kp(name, k)); pts.push(person.kp(name, f));
-      if (pts.length < 2) continue;
-      const sm = new THREE.CatmullRomCurve3(pts, false, 'centripetal').getPoints(Math.min(400, pts.length * 2));
+      const step = Math.max(.125, (f - from) / 1100);           // samples along the spline (<= 1200 points)
+      const line = P_LINE.get(), pos = line.geometry.attributes.position, col = line.geometry.attributes.color;
       const side = name.replace(/^m_/, '')[1] === '_' ? name.replace(/^m_/, '')[0] : 'c';
-      const base = trailColor(TPARTS[part][1], side), bg = scene.background.clone(), cols = [];
-      sm.forEach((_, i) => { const c = bg.clone().lerp(base, .2 + .8 * i / (sm.length-1)); cols.push(c.r, c.g, c.b); });
-      const geo = new THREE.BufferGeometry().setFromPoints(sm); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors:true, depthTest:false })); line.renderOrder = 19; trailGroup.add(line);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(.016, 12, 8), new THREE.MeshBasicMaterial({ color: base, depthTest:false })); head.position.copy(sm[sm.length-1]); head.renderOrder = 19; trailGroup.add(head); } }
+      const base = trailColor(TPARTS[part][1], side), bg = scene.background, cnt = Math.min(1200, Math.floor((f - from) / step) + 2);
+      for (let i = 0; i < cnt; i++){ const k = Math.min(f, from + i * step); person.kp(name, k, _A); pos.setXYZ(i, _A.x, _A.y, _A.z);
+        const w = .2 + .8 * i / Math.max(1, cnt - 1); col.setXYZ(i, bg.r + (base.r - bg.r) * w, bg.g + (base.g - bg.g) * w, bg.b + (base.b - bg.b) * w); }
+      pos.needsUpdate = true; col.needsUpdate = true; line.geometry.setDrawRange(0, cnt);
+      const head = P_HEAD.get(); head.material.color.copy(base); head.scale.setScalar(.016); person.kp(name, f, head.position); } }
 }
 // stick figure. Shoulder girdle drawn explicitly (sternum notch / C7 -> acromion -> shoulder joint -> elbow) so a
 // shoulder moving forward or up before the fist leaves is visible. "m_" = anatomical landmarks on the skin.
@@ -302,18 +310,26 @@ function boneColor(a, b){
   return trailColor(key, side);
 }
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10, 1), UNIT_SPH = new THREE.SphereGeometry(1, 14, 10), MATS = {};
+const P_BONE = new Pool(skelGroup, () => { const m = new THREE.Mesh(UNIT_CYL); m.renderOrder = 20; return m; });
+const P_BALL = new Pool(skelGroup, () => { const m = new THREE.Mesh(UNIT_SPH); m.renderOrder = 21; return m; });
+const P_DOT = new Pool(jointGroup, () => { const m = new THREE.Mesh(UNIT_SPH); m.renderOrder = 10; return m; });
+const P_LINE = new Pool(trailGroup, () => { const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1200 * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(1200 * 3), 3));
+  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false })); l.renderOrder = 19; l.frustumCulled = false; return l; });
+const P_HEAD = new Pool(trailGroup, () => { const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ depthTest: false })); m.renderOrder = 19; return m; });
+const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _D = new THREE.Vector3(), _UP = new THREE.Vector3(0, 1, 0);
 const boneMat = c => MATS[c.getHex()] ??= new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: .95 });
 function drawSkeleton(person, f){
   if (!D.skel) return;
-  const hasGirdle = 'm_l_acromion' in person.K, r = D.thick, up = new THREE.Vector3(0, 1, 0), used = new Set();
+  const hasGirdle = 'm_l_acromion' in person.K, r = D.thick, used = new Set();
   for (const [a, b] of BONES2){ if (!(a in person.K) || !(b in person.K)) continue;
     if (hasGirdle && a === 'neck' && (/shoulder/.test(b) || b === 'nose')) continue;   // replaced by girdle / head cross
-    const A = person.kp(a, f), B = person.kp(b, f), d = B.clone().sub(A), len = d.length(); if (len < 1e-4) continue;
-    const m = new THREE.Mesh(UNIT_CYL, boneMat(boneColor(a, b)));
-    m.position.copy(A).add(B).multiplyScalar(.5); m.scale.set(r, len, r); m.quaternion.setFromUnitVectors(up, d.normalize());
-    m.renderOrder = 20; skelGroup.add(m); used.add(a); used.add(b); }
-  for (const n of used){ const s = new THREE.Mesh(UNIT_SPH, boneMat(new THREE.Color(0xffffff))); s.scale.setScalar(r * 1.35);
-    s.position.copy(person.kp(n, f)); s.renderOrder = 21; skelGroup.add(s); }
+    person.kp(a, f, _A); person.kp(b, f, _B); _D.subVectors(_B, _A); const len = _D.length(); if (len < 1e-4) continue;
+    const m = P_BONE.get(); m.material = boneMat(boneColor(a, b));
+    m.position.addVectors(_A, _B).multiplyScalar(.5); m.scale.set(r, len, r); m.quaternion.setFromUnitVectors(_UP, _D.normalize());
+    used.add(a); used.add(b); }
+  const white = boneMat(new THREE.Color(0xffffff));
+  for (const n of used){ const s = P_BALL.get(); s.material = white; s.scale.setScalar(r * 1.35); person.kp(n, f, s.position); }
 }
 function label(text, pos, color = '#ffd23f'){
   const c = document.createElement('canvas'); c.width = 128; c.height = 48; const x = c.getContext('2d');
@@ -366,8 +382,7 @@ function pointInPoly([x, y], poly){ let c = false; for (let i = 0, j = poly.leng
 function drawJoints(person, f){
   if (!D.joints) return;
   for (const name of TRAIL_SETS.all){ if (!(name in person.K)) continue;
-    const s = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), new THREE.MeshBasicMaterial({ color: trailColor(keyOf(name), sideOf(name)), depthTest: !!person.model ? false : true }));
-    s.position.copy(person.kp(name, f)); s.renderOrder = 10; jointGroup.add(s); }
+    const s = P_DOT.get(); s.material = boneMat(trailColor(keyOf(name), sideOf(name))); s.scale.setScalar(.02); person.kp(name, f, s.position); }
 }
 
 const fmt = (v, d = 2) => v === undefined || v === null ? '–' : (+v).toFixed(d);
@@ -444,12 +459,14 @@ function applyDisplay(){
 }
 function seek(time){
   t = Math.max(tStart, Math.min(duration, time)); $('#slider').value = t;
-  trailGroup.clear(); jointGroup.clear(); skelGroup.clear(); overlayGroup.clear(); let active = null;
+  for (const pl of [P_BONE, P_BALL, P_DOT, P_LINE, P_HEAD]) pl.begin();
+  overlayGroup.children.forEach(o => { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); }); overlayGroup.clear(); let active = null;
   for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); drawSkeleton(p, f); drawAngles(p, f); drawCoM(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
+  for (const pl of [P_BONE, P_BALL, P_DOT, P_LINE, P_HEAD]) pl.end();
   if (D.prints) drawFootprints(t); else printGroup.clear();
   $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
   document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
-  $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}×`;
+  $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}× · ${fps} fps`;
 }
 
 // camera presets relative to the athlete's forward direction
@@ -476,9 +493,10 @@ $('#d_thick').value = D.thick; $('#d_thick').oninput = e => { D.thick = +e.targe
 for (const k of ['body','skelcol']){ const el = $('#d_' + k); el.value = D[k]; el.onchange = () => { D[k] = el.value; saveD(); applyDisplay(); seek(t); }; }
 addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
 
-const clock = new THREE.Clock();
+const clock = new THREE.Clock(); let fpsN = 0, fpsT = 0, fps = 0;
 function loop(){
   requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1);
+  fpsN++; fpsT += dt; if (fpsT > .5){ fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
   if (playing && data){ let nt = t + dt * speed; if (nt > duration) nt = tStart; seek(nt); }   // continuous time → interpolated pose every display frame
   controls.update(); renderer.render(scene, camera);
 }

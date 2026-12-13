@@ -130,7 +130,9 @@ def _finalise(r, fps, smooth=True):
         mhr = r["mhr"]          # never smooth MHR params directly: Euler angles wrap at +-180 deg
     else:
         mhr = r["mhr"]
-    return dict(frames=r["frames"], kp3d=kp, kp3d_cam=kp_cam, joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
+    return dict(frames=r["frames"], kp3d=kp, kp3d_cam=kp_cam, markers_cam=r["markers"] + r["cam_t"][:, None, :],
+                joints_cam=r["joints"] + r["cam_t"][:, None, :],
+                joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
                 shape=np.median(r["shape"], axis=0), scale=np.median(r["scale"], axis=0), floor_rot=R,
                 cam_t=r["cam_t"], focal=r["focal"])
 
