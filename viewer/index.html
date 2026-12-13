@@ -65,6 +65,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makeSkinMaterial, placeLandmarks, setMarkers, setHead } from './skin.js';
+import { makeGlove, attachGlove } from './glove.js';
 
 const NAMES = {jab:'JAB',cross:'CROSS',lead_hook:'LEAD HOOK',rear_hook:'REAR HOOK',lead_upper:'LEAD UPPERCUT',rear_upper:'REAR UPPERCUT'};
 const $ = s => document.querySelector(s);
@@ -189,14 +190,12 @@ class Person {
     this.model = g.scene; this.root.add(g.scene);
     if (this.p.align?.matrix){ this.model.matrixAutoUpdate = false; this.model.matrix.fromArray(this.p.align.matrix); }
     if (g.animations.length){ this.mixer = new THREE.AnimationMixer(g.scene); const a = this.mixer.clipAction(g.animations[0]); a.play(); }
-    // gloves: centred between wrist and middle knuckle, oriented along the hand (computed in the wrist bone's frame)
-    const glove = new THREE.MeshStandardMaterial({ color:0xb3122a, roughness:.35 });
+    // realistic boxing gloves, oriented by the wrist bone's knuckle + thumb directions
     if (rig){ g.scene.updateMatrixWorld(true); const bones = {}; g.scene.traverse(o => { if (o.isBone) bones[o.name] = o; });
-      for (const s of ['l','r']){ const w = bones[rig[`${s}_wrist`]], k = bones[`${s}_middle1`]; if (!w || !k) continue;
-        const local = w.worldToLocal(k.getWorldPosition(new THREE.Vector3()));
-        const m = new THREE.Mesh(new THREE.SphereGeometry(.07, 28, 18), glove); m.scale.set(1.15, 1.0, 1.45);
-        m.position.copy(local.clone().multiplyScalar(1.05)); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), local.clone().normalize());
-        m.castShadow = true; w.add(m); } }
+      for (const s of ['l','r']){ const w = bones[rig[`${s}_wrist`]], k = bones[`${s}_middle1`], th = bones[`${s}_thumb1`]; if (!w || !k) continue;
+        const kl = w.worldToLocal(k.getWorldPosition(new THREE.Vector3()));
+        const tl = th ? w.worldToLocal(th.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(1, 0, 0);
+        attachGlove(w, kl, tl, makeGlove()); } }
   }
   fidx(time){ return Math.max(0, Math.min(this.n - 1, (time - this.t0) * this.fps)); }
   kp(name, f){

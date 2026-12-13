@@ -25,8 +25,17 @@ viewer/        three.js 3D viewer (dummy in the sport's environment)
 research/      experiments (acceleration accuracy simulation)
 ```
 
+## Run with the realistic body (SAM 3D Body + MHR)
+```powershell
+.venv\Scripts\python -m ma.cli videos\my_clip.mp4 --backend sam3d --time-base realtime [--height-m 1.80] [--calibrate auto]
+.venv\Scripts\python -m ma.export_viewer my_clip                      # open out\my_clip\viewer.html in Chrome
+.venv\Scripts\python -m ma.export_viewer my_clip --range 0:60 --lod 5   # small excerpt (in-app browser)
+```
+Needs: Hugging Face access to `facebook/sam-3d-body-dinov3` + `hf auth login`, `.venv-mhr` for the glb export (see HANDOFF.md).
+
 ## Status (prototype v0.1)
 - Works: tracking, person selection, full-body segment detection, 2D-timed punch detection, jab/cross recognition on a
   side-view clip, combinations, overlay video, 3D viewer with boxing ring.
-- Weak: 3D lift (MediaPipe) on difficult footage, so it gets replaced by SAM 3D Body / GVHMR on GPU (CUDA torch).
+- SAM 3D Body backend: realistic MHR dummy (127 joints, striped skin, 38 anatomical landmarks, gloves) driven by video;
+  per-punch kinetic-chain + shoulder/chin parameters with trust levels; footwork v1; calibration engine for static cameras.
 - Not validated yet: needs a labelled set of my own full-body clips.

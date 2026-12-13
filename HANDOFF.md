@@ -1,6 +1,6 @@
 # HANDOFF: state of the project and what to do next
 
-*Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13.*
+*Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13 (afternoon).*
 
 ## 1. Read first
 - [RESEARCH.md](RESEARCH.md): concept, decisions (3D from one phone, DB from pro videos, 3 analysis modes, intention layer, storage, opponent analysis)
@@ -34,6 +34,26 @@ with file:// in the browser pane. The pane has no network: everything must be in
   keyframes, SQLite (`data/movement.db`), viewer JSON. Caches tracking/3D in `out/<clip>/cache_*.pkl`.
 - Test clips (Pexels, free license) in `videos/`: `pexels_7187515` (full body, side view, jabs: best test),
   `pexels_6296168` (full body, guard only → 0 punches, correct), `pexels_4438080` + `pexels_6296697` (close-ups, partial body).
+
+## 3b. STATUS 2026-12-13 afternoon: SAM 3D Body runs end to end
+- HF login done (user account), checkpoint `facebook/sam-3d-body-dinov3` downloaded (~/.cache/huggingface).
+  Extra deps installed: termcolor (+ whatever `torch.hub` DINOv3 needed). 0.31 s/frame, 3.6 GB VRAM ("body" mode).
+- `python -m ma.cli videos/<clip>.mp4 --backend sam3d --time-base realtime` → realistic MHR dummy in the viewer.
+- **Mesh alignment:** SAM keeps the global orientation outside `mhr_model_params`, so the glb is aligned per frame
+  (`viewer_data.align_glb`: Umeyama of glb FK joints vs SAM joints, ~1 mm residual) → `align.{q,t,s}`, slerped in viewer.
+- glb: identity baked, morph targets + constant channels stripped (LOD3 clip 531 frames ≈ 1.7 MB).
+- Excerpts for the in-app browser (≈1.2 MB file limit): `python -m ma.export_viewer <clip> --range 55:105 --lod 5`.
+  Full clips: open `out/<clip>/viewer.html` in Chrome.
+- Landmarks are **fixed vertex indices** per LOD (`models/mhr/landmarks_lod{1,2,3,5}.json`) → shape-independent.
+- Per-punch body params (`ma/body_params.py`) + catalog with trust (`sport_packs/boxing/parameters.yaml`).
+  Jab clip: segment peaks thorax 1.0 → upper arm 2.2 → forearm 3.5 → hand 4.1 m/s; min-jerk fist speed 4.2 m/s
+  (two methods agree); extension ~220 ms, return ~140 ms. Chain ORDER unreliable at 24 fps (1 frame = 42 ms).
+- Footwork v1 (`ma/footwork.py`): stance/switch/steps/pivots, camera-independent; stored as events (kind=footwork).
+  Jab clip: 42 steps, 21 rear pivots, 1 switch (walk-in); guard-only clip: 0/0/0 (correct). NOT validated vs labels.
+- Calibration engine (`ma/calibration.py`) + camera-motion classifier (`video.camera_motion`): all Pexels clips are
+  moving cameras → calibration auto-skipped. **Needs a static tripod clip of the user to validate.**
+- Athletic default body: identity from the shirtless boxer (`models/mhr/athletic_identity.npy`); preview
+  `screens/5_mhr_body_skin_preview.html`. Realistic procedural gloves `viewer/glove.js`.
 
 ## 4. Current task: realistic body + better 3D  (user feedback: capsule dummy was "garbage")
 Goal: SAM 3D Body → MHR rigged mesh → three.js SkinnedMesh with interpolated playback.
@@ -76,7 +96,7 @@ Open:
 - [x] CUDA torch in `.venv` (done 2026-12-13)  ~~ (`pip install "torch==2.14.1+cu130" torchvision --index-url https://download.pytorch.org/whl/cu130`;
       was downloading at ~0.3–0.5 MB/s), then SAM 3D Body deps (no detectron2):
       `pip install pytorch-lightning yacs einops timm roma omegaconf hydra-core braceexpand trimesh "huggingface_hub[cli]"`
-- [ ] User: Hugging Face access + `hf auth login` (see §2). Then first run:
+- [x] HF access + login + first run DONE (see 3b). Original note: Then first run:
       `python -m ma.cli videos/pexels_7187515.mp4 --backend sam3d --time-base realtime` → check glb vs kp3d alignment:
       the glb's root motion comes from mhr_params (root_tx..rz in MHR space, probably cm + camera-oriented); kp3d is
       camera→Y-up→floor-rotated. Compute `align.matrix` = floor_rot · diag(1,-1,-1) · unit scale, and per-frame `align.t`
@@ -97,8 +117,19 @@ Open:
 3. SAM 3D Body keypoint prompts from a dedicated foot/hand 2D detector.
 4. High-fps capture for punches.
 
+## 4c. NEXT STEPS (priority)
+1. User records a static tripod clip (full body, steps F/B/L/R, jabs/crosses, 60–240 fps) → validate calibration +
+   foot locking + footwork; read iPhone focal metadata (`calibration.focal_from_metadata`).
+2. Labelled validation set (Lahkar protocol) → accuracy of punch types, footwork, speeds.
+3. Per-clip optimisation (§4b) incl. foot contacts → smoother SAM motion, no skating.
+4. Pan/zoom stabilisation (background homography) → "virtually static" broadcast shots; ring-based calibration.
+5. Deinterlacing + source tiers + uncertainty per event (docs/SOURCE_QUALITY.md).
+6. Viewer: show footprints only when calibrated; per-marker visibility (facing away = inferred).
+7. UI v0.1 (needs permission to run a local server).
+
 ## 5. Other open requests from the user
-0. **Do LAST (user's explicit order, after everything else works):** (a) the default/preview body is "way too fat and
+0. ~~**Do LAST (user's explicit order, after everything else works):**~~ DONE v1 (athletic identity from the boxer clip,
+   procedural gloves). Possible refinement: more muscular template, glove mesh from a modelled asset. (a) the default/preview body is "way too fat and
    unsporty" → use an athletic identity (e.g. SAM 3D Body's shape estimate of an athletic boxer clip, or tune the 45
    identity coeffs; real clips already use the athlete's own estimated shape); (b) **realistic boxing gloves** instead
    of ellipsoids (modelled glove mesh: cuff, thumb, padded fist; attached to the wrist bone, oriented to the knuckles).
