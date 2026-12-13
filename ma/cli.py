@@ -27,6 +27,10 @@ def main():
     ap.add_argument("--time-base", default="unknown", choices=["realtime", "slowmo", "unknown"])
     ap.add_argument("--stance", default=None, choices=["orthodox", "southpaw"], help="override auto stance")
     ap.add_argument("--backend", default="mediapipe", choices=["mediapipe", "sam3d"], help="3D model")
+    ap.add_argument("--calibrate", default="auto", choices=["auto", "on", "off"],
+                    help="static-camera calibration + foot locking (auto = only if the camera is static)")
+    ap.add_argument("--focal-px", type=float, default=None, help="known focal length in pixels")
+    ap.add_argument("--height-m", type=float, default=None, help="athlete's height (fixes the metric scale)")
     ap.add_argument("--source", default=None, help="original URL, stored instead of the video")
     args = ap.parse_args()
 
@@ -75,6 +79,36 @@ def main():
         sk = pose3d.lift_tracks(vp, tracks, list(roles), fps)
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
+
+    # ---- camera motion per shot + static-camera calibration with foot locking
+    from . import calibration as CAL
+    boxes = {}
+    for tr in tracks.values():
+        for f_, b_ in zip(tr["frames"], tr["boxes"]):
+            boxes.setdefault(int(f_), []).append(b_)
+    cam_motion = video.camera_motion(vp, shots, boxes)
+    static = all(c.get("kind") in ("static", "near-static") for c in cam_motion)
+    print(f"      camera per shot: {[c.get('kind') for c in cam_motion]}")
+    calib = {}
+    if args.calibrate == "on" or (args.calibrate == "auto" and static):
+        focal = args.focal_px or CAL.focal_from_metadata(vp, vi["width"], vi["height"])
+        for tid in roles:
+            s_ = sk[tid]
+            if "kp3d_cam" in s_:      # SAM 3D Body: translation already estimated
+                names3, X3, has_t = list(s_["J"]), s_["kp3d_cam"], True
+            else:                     # MediaPipe placeholder: camera-oriented, hip-centred
+                names3, X3, has_t = pose3d.NAMES, s_["xyz"] * np.array([1, -1, -1]), False
+            res_ = CAL.calibrate(X3, names3, s_["kp2d"], fps, vi["width"], vi["height"], focal_px=focal,
+                                 athlete_height_m=args.height_m if roles[tid] == "athlete" else None,
+                                 has_translation=has_t)
+            s_["xyz"] = res_["xyz_world"]
+            s_["root"] = np.zeros((len(s_["xyz"]), 3))
+            calib[tid] = res_
+        (out / "calibration.json").write_text(json.dumps({roles[t_]: {k: v for k, v in c_.items()
+                                                          if k not in ("xyz_world", "contact")} for t_, c_ in calib.items()},
+                                                         indent=1), encoding="utf-8")
+    elif args.calibrate == "auto":
+        print("      calibration skipped: camera is moving (use --calibrate on to force)")
 
     events_by_tid, combos_by_tid, meta = {}, {}, {}
     for tid in roles:
@@ -140,7 +174,8 @@ def main():
     else:
         names = pose3d.NAMES
     from . import viewer_data as VD
-    VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig)
+    VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig,
+             calib=calib, cam_motion=cam_motion)
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 

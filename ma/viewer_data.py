@@ -28,7 +28,8 @@ def export_glb(person_sk, out_path, fps, lod=3):
     return out_path
 
 
-def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None):
+def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
+          calib=None, cam_motion=None):
     people = []
     for tid, role in roles.items():
         s = sk[tid]
@@ -38,6 +39,11 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                  events=[{k: ev[k] for k in ("label", "token", "side", "target", "frame_start", "frame_peak",
                                              "frame_end", "confidence")} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        if calib and tid in calib:
+            c = calib[tid]
+            p["footprints"] = c["footprints"]
+            p["steps"] = c["steps"]
+            p["calibrated"] = True
         if glbs and tid in glbs:
             g = glbs[tid]
             p["glb_b64"] = base64.b64encode(Path(g["path"]).read_bytes()).decode()
@@ -45,7 +51,11 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                 p["align"] = g["align"]
         people.append(p)
     data = {"version": 2, "fps": fps, "backend": backend, "kp_names": kp_names, "people": people,
-            "rig": RIG_MAP if glbs else None}
+            "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
+    if calib:
+        c = next(iter(calib.values()))
+        data["camera"] = {k: c[k] for k in ("camera_pos", "camera_dir", "camera_height_m", "camera_pitch_deg",
+                                             "hfov_deg", "fov_source")}
     vdir = ROOT / "viewer" / "data"
     vdir.mkdir(parents=True, exist_ok=True)
     (vdir / f"{vp.stem}.json").write_text(json.dumps(data), encoding="utf-8")

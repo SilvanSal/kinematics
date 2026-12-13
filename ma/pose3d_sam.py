@@ -83,7 +83,8 @@ def _finalise(r, fps):
     """Camera coords (x right, y down, z forward) -> Y-up; add translation; gravity-align with the floor; smooth."""
     n = len(r["frames"])
     to_up = np.array([1.0, -1.0, -1.0])
-    kp = (r["kp3d"] + r["cam_t"][:, None, :]) * to_up
+    kp_cam = r["kp3d"] + r["cam_t"][:, None, :]          # camera frame (x right, y down, z forward), metres
+    kp = kp_cam * to_up
     joints = (r["joints"] + r["cam_t"][:, None, :]) * to_up
     markers = (r["markers"] + r["cam_t"][:, None, :]) * to_up
     # gravity: fit a plane through the lowest foot points over the clip, rotate its normal to +Y
@@ -102,7 +103,7 @@ def _finalise(r, fps):
         mhr = savgol_filter(r["mhr"], w, 2, axis=0)
     else:
         mhr = r["mhr"]
-    return dict(frames=r["frames"], kp3d=kp, joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
+    return dict(frames=r["frames"], kp3d=kp, kp3d_cam=kp_cam, joints=joints, markers=markers, mhr_params=mhr, mhr_params_raw=r["mhr"],
                 shape=np.median(r["shape"], axis=0), scale=np.median(r["scale"], axis=0), floor_rot=R,
                 cam_t=r["cam_t"], focal=r["focal"])
 
