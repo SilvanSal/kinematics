@@ -11,7 +11,7 @@
 ## 2. Environment (Windows, RTX 2000 Ada 8 GB)
 | Env | Python | Purpose |
 |---|---|---|
-| `.venv` | 3.11 (MS Store) | pipeline: ultralytics, mediapipe, opencv, scipy; **CUDA torch 2.14.1+cu130** (being installed) ; SAM 3D Body deps |
+| `.venv` | 3.11 (MS Store) | pipeline: ultralytics, mediapipe, opencv, scipy; **CUDA torch 2.14.1+cu130 (installed, GPU works)**; SAM 3D Body deps installed (no detectron2), `import sam_3d_body` OK |
 | `.venv-mhr` | 3.12 (via `uv`) | MHR + pymomentum-core for the glTF export (`third_party/MHR/tools/mhr_export/export_gltf.py`) |
 | `viewer/node_modules` | node 24 | three@0.170 + esbuild (bundles the offline standalone viewer) |
 
@@ -73,7 +73,7 @@ Done:
 - [x] Git initialised (videos, models, envs, third_party, out, viewer/data ignored).
 
 Open:
-- [ ] CUDA torch in `.venv` (`pip install "torch==2.14.1+cu130" torchvision --index-url https://download.pytorch.org/whl/cu130`;
+- [x] CUDA torch in `.venv` (done 2026-12-13)  ~~ (`pip install "torch==2.14.1+cu130" torchvision --index-url https://download.pytorch.org/whl/cu130`;
       was downloading at ~0.3–0.5 MB/s), then SAM 3D Body deps (no detectron2):
       `pip install pytorch-lightning yacs einops timm roma omegaconf hydra-core braceexpand trimesh "huggingface_hub[cli]"`
 - [ ] User: Hugging Face access + `hf auth login` (see §2). Then first run:
@@ -112,6 +112,11 @@ Open:
 5. Re-base `ma/events.py` checks on MHR70 keypoints once SAM 3D Body runs (detector already takes a per-skeleton
    name→index map `sk["J"]`; MHR70 names in `ma/pose3d_sam.KP_NAMES`, fists = middle-finger first joints).
 
+## 5b. Literature
+`research/literature.md`: Lahkar et al. 2022 (markerless boxing kinematics): trust segment velocities + shoulder/elbow
+flex-ext; don't score wrist angles / twist rotations; thorax→upper arm→forearm→hand peak velocities as kinetic-chain metric;
+copy their punch protocol for our validation set. TODO: add `trust` + those velocity params to the parameter catalog.
+
 ## 6. Decisions already made (don't re-ask)
 - One iPhone, monocular 3D; no LiDAR; no second phone.
 - Reference DB built from pro videos: store links + derived data only, never the videos.
@@ -121,3 +126,4 @@ Open:
 - Opponent tracked too (movement only) for action→reaction patterns.
 - Time base (real-time vs slow-mo) labelled by user/Claude, not computed.
 - 3D model: SAM 3D Body + MHR (user's choice).
+- Git remote: https://github.com/SilvanSal/kinematics (PUBLIC repo, branch main). Commit + push when work is done.
