@@ -41,6 +41,30 @@ def slide(s, fps, K):
     return float(np.median(v)) if v else float("nan")
 
 
+def flying(s, K, thr=0.03):
+    """Share of planted-foot frames (footprint shown) where that foot hangs more than thr above the canvas."""
+    c = s.get("contacts")
+    if c is None or not s.get("in_ring"):
+        return float("nan")
+    c = np.asarray(c, bool).reshape(len(s["kp3d"]), -1)
+    k = s["kp3d"]
+    out = []
+    for j, q in enumerate("lr"):
+        h = np.minimum(k[:, K[f"{q}_heel"], 1], k[:, K[f"{q}_big_toe"], 1])
+        out.append(h[c[:, j]])
+    h = np.concatenate(out)
+    return float(np.mean(h > thr)) if len(h) else float("nan")
+
+
+def outside(s, K, ropes=3.05):
+    """Share of frames with a foot outside the ropes."""
+    if not s.get("in_ring"):
+        return float("nan")
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe")]
+    xz = np.abs(s["kp3d"][:, soles][..., [0, 2]])
+    return float(np.mean((xz > ropes).any(axis=(1, 2))))
+
+
 def overlap(sk, tids, K):
     if len(tids) != 2:
         return None
@@ -60,10 +84,13 @@ def report(stage, sk, tids, cam, tracks, fps, log=True):
     out = {}
     for t in tids:
         s = sk[t]
-        out[t] = dict(video_px=reproj(s, cam, tracks, t, s.get("lens_k", 1.0)), slide=slide(s, fps, K))
+        out[t] = dict(video_px=reproj(s, cam, tracks, t, s.get("lens_k", 1.0)), slide=slide(s, fps, K),
+                      flying=flying(s, K), outside=outside(s, K))
     ov = overlap(sk, tids, K)
     if log:
         print(f"      chain check after {stage:<22}: " + " | ".join(
-            f"{t}: video {v['video_px']:.0f} px, slide {v['slide']:.2f} m/s" for t, v in out.items())
+            f"{t}: video {v['video_px']:.0f} px, slide {v['slide']:.2f} m/s"
+            + ("" if np.isnan(v["flying"]) else f", planted foot in the air {v['flying']:.0%}, outside ropes {v['outside']:.0%}")
+            for t, v in out.items())
               + (f" | overlap {ov[0]}/{ov[1]} frames" if ov else ""))
     return out

@@ -42,7 +42,8 @@ def run(video_path, tracks, track_ids, fps, estimator=None, inference_type="body
         lm_table = LM.load()
         lm_idx = np.array([lm_table[k]["vertex"] for k in lm_table])
         est = estimator or (load() if refine else None)
-        return _post(raws, tracks, track_ids, fps, est, lm_idx, list(lm_table), refine, static_camera, size, height_m, contacts)
+        return _post(raws, tracks, track_ids, fps, est, lm_idx, list(lm_table), refine, static_camera, size, height_m, contacts,
+                     cam_motion)
     est = estimator or load()
     lm_table = LM.load()                                  # virtual markers: landmark -> LOD1 vertex index
     lm_names = list(lm_table)

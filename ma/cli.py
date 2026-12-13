@@ -17,6 +17,7 @@ from . import db, events as E, pose3d, quality, render, track, video
 
 # Geometry chain switches, decided by measurement (ma/chaincheck.py, 2026-12-13): both broke the video match
 APPLY_GVHMR_PATH = False
+JOINT_FIT = True             # both fighters fitted together in the ring (ma/jointfit.py)
 WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -175,8 +176,18 @@ def main():
                 if ring_info:
                     from . import chaincheck as CC
                     CC.report("ring placement", sk, list(roles), cam_, tracks, fps)
-                    RING.place(sk, list(roles), cam_, ring_info, fps)
-                    CC.report("feet on canvas", sk, list(roles), cam_, tracks, fps)
+                    if JOINT_FIT and all("fit" in sk[t_] for t_ in roles):
+                        # ONE joint fit of all fighters: video, pose, smoothness, floor, planted feet, ropes and
+                        # body volumes at the same time (replaces feet-on-canvas + path + separation steps)
+                        from . import jointfit as JF, landmarks as LMK
+                        lmt_ = LMK.load()
+                        for t_ in roles:
+                            sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
+                        JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps)
+                        CC.report("joint fit", sk, list(roles), cam_, tracks, fps)
+                    else:
+                        RING.place(sk, list(roles), cam_, ring_info, fps)
+                        CC.report("feet on canvas", sk, list(roles), cam_, tracks, fps)
                     # GVHMR (video model, contact-aware): the fighters' floor paths + foot contacts, fitted onto
                     # the ring placement -> no jitter / sliding; SAM keeps the detailed body
                     from . import gvhmr as GVH

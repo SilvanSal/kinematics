@@ -513,10 +513,21 @@ $('#tab_v').onclick = () => showTab('v'); $('#tab_a').onclick = () => showTab('a
 let LABELS = [], labelClip = null, LROLE = 'athlete';
 const setWho = r => { LROLE = r; $('#lab_who_a').classList.toggle('on', r === 'athlete'); $('#lab_who_o').classList.toggle('on', r === 'opponent'); };
 $('#lab_who_a').onclick = () => setWho('athlete'); $('#lab_who_o').onclick = () => setWho('opponent');
-function syncVideo(){          // real footage next to the 3D, same clock (viewer t = seconds into the analysed section)
-  const v = $('#lab_vid'); if (!v || $('#pane_l').style.display === 'none' || v.readyState < 1) return;
-  if (!playing){ if (!v.paused) v.pause(); if (Math.abs(v.currentTime - t) > 0.02) v.currentTime = t; return; }
-  v.playbackRate = speed; if (v.paused) v.play().catch(() => {}); if (Math.abs(v.currentTime - t) > 0.15) v.currentTime = t;
+// Labels tab: the VIDEO is the master clock. The 3D shows exactly the frame the video presents (requestVideoFrameCallback
+// gives the presented frame's own timestamp), so pausing / stepping always stops both on the same frame.
+let fromVideo = false;
+const videoMaster = () => { const v = $('#lab_vid'); return v && v.style.display !== 'none' && $('#pane_l').style.display !== 'none' && v.readyState >= 1; };
+function onVideoFrame(now, meta){
+  const v = $('#lab_vid');
+  if (videoMaster()){ fromVideo = true; seek(meta.mediaTime); fromVideo = false; }
+  v.requestVideoFrameCallback(onVideoFrame);
+}
+function syncVideo(){          // 3D moved by the user (slider, timeline, frame buttons): move the video to the same frame
+  if (fromVideo || !videoMaster()) return;
+  const v = $('#lab_vid');
+  if (!v.paused) return;                                   // while the video plays it drives the 3D
+  const target = (Math.round(t * data.fps) + 0.5) / data.fps;   // middle of the frame -> the browser shows that frame
+  if (Math.abs(v.currentTime - target) > 0.25 / data.fps) v.currentTime = target;
 }
 const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
 function renderLabels(){
@@ -548,11 +559,15 @@ addEventListener('keydown', e => {
   labelKey(e.key.toLowerCase());
 });
 document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
-const setPlay = on => { playing = on; $('#play').textContent = on ? '❚❚ Pause' : '▶ Play'; $('#lab_play').textContent = on ? '❚❚ Pause' : '▶ Play ¼×'; };
+const setPlay = on => {
+  playing = on; $('#play').textContent = on ? '❚❚ Pause' : '▶ Play'; $('#lab_play').textContent = on ? '❚❚ Pause' : '▶ Play ¼×';
+  if (videoMaster()){ const v = $('#lab_vid'); if (on){ v.playbackRate = speed; v.play().catch(() => {}); } else { v.pause(); const k = Math.floor(v.currentTime * data.fps + 1e-3); v.currentTime = (k + 0.5) / data.fps; fromVideo = true; seek(k / data.fps); fromVideo = false; } }
+};
 $('#lab_play').onclick = () => { if (!playing){ speed = 0.25; document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x.dataset.speed === '0.25')); } setPlay(!playing); $('#lab_play').blur(); };
 $('#lab_vid').onclick = () => $('#lab_play').click();
-$('#lab_back').onclick = () => { setPlay(false); seek(t - 1 / data.fps); };
-$('#lab_fwd').onclick = () => { setPlay(false); seek(t + 1 / data.fps); };
+$('#lab_back').onclick = () => { setPlay(false); seek((Math.round(t * data.fps) - 1) / data.fps); };
+$('#lab_fwd').onclick = () => { setPlay(false); seek((Math.round(t * data.fps) + 1) / data.fps); };
+$('#lab_vid').requestVideoFrameCallback?.(onVideoFrame);
 $('#lab_save').onclick = async () => {
   try { const r = await fetch(`/api/labels/${labelClip}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: LABELS }) });
     $('#lab_status').textContent = !r.ok ? 'save failed (open the viewer through the app)'
@@ -638,7 +653,7 @@ const clock = new THREE.Clock(); let fpsN = 0, fpsT = 0, fps = 0;
 function loop(){
   requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1);
   fpsN++; fpsT += dt; if (fpsT > .5){ fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
-  if (playing && data){ let nt = t + dt * speed; if (nt > duration) nt = tStart; seek(nt); }   // continuous time → interpolated pose every display frame
+  if (playing && data && !videoMaster()){ let nt = t + dt * speed; if (nt > duration) nt = tStart; seek(nt); }   // continuous time → interpolated pose every display frame
   controls.update(); renderer.render(scene, camera);
 }
 const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (await fetch('data/index.json')).json();
