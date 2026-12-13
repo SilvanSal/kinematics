@@ -6,6 +6,7 @@ Jobs persist in data/jobs.json; logs in out/<clip>/job.log. Downloaded segments 
 Personal analysis only: downloading from YouTube is against its terms of service.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -64,6 +65,21 @@ def _tsec(s):
     return v
 
 
+def _ffmpeg_dir():
+    """yt-dlp only accepts an executable literally named ffmpeg(.exe): copy imageio's bundled build once."""
+    import shutil
+    import imageio_ffmpeg
+    d = Path(sys.prefix) / "ffmpeg"
+    exe = d / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    if not exe.exists():
+        d.mkdir(exist_ok=True)
+        shutil.copy2(imageio_ffmpeg.get_ffmpeg_exe(), exe)
+    # yt-dlp's partial-download check ignores ffmpeg_location and searches PATH
+    if str(d) not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    return str(d)
+
+
 def _run(jid, args, stage):
     """Run the pipeline CLI, stream its output into the job log and a short progress line."""
     _update(jid, stage=stage)
@@ -116,7 +132,7 @@ def stage_prepare(jid):
         vdir.mkdir(exist_ok=True)
         out_tmpl = str(vdir / f"{job['clip']}.%(ext)s")
         opts = {"quiet": True, "js_runtimes": {"node": {}}, "outtmpl": out_tmpl, "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
-                "merge_output_format": "mp4", "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+                "merge_output_format": "mp4", "ffmpeg_location": _ffmpeg_dir(),
                 "force_keyframes_at_cuts": True}
         s0, s1 = _tsec(job.get("start")), _tsec(job.get("end"))
         if s0 is not None or s1 is not None:
