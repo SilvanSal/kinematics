@@ -22,6 +22,10 @@
    concepts → reusable signatures for every boxer.
 6. **Library panel (right side)**: views by style, trainer lineage tree (fighters who became trainers), fighters;
    comparisons (e.g. Lewis jab vs Klitschko jab: parameters + overlaid 3D ghosts).
+7. **Knowledge tree + tutorials** (`docs/KNOWLEDGE_SCHEMA.md`): Discipline → Style → Trainers (lineage) / Fighters
+   → Techniques & combinations in the style's own numbering (e.g. peek-a-boo) → variants → phases with intention,
+   execution, what to think, checkpoints; sources attributed (trainer, fighter, analyst, science); step-by-step
+   tutorials with pro 3D ghost + user attempt comparison. Feeds the library panel (step 6).
 User wants short chat messages (save tokens).
 
 ## 1. Read first
