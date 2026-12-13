@@ -172,12 +172,15 @@ def stage_analyse(jid):
         _run(jid, args, "analysing")
         _update(jid, stage="exporting")
         subprocess.run([PY, "-m", "ma.features", job["clip"]], cwd=ROOT, capture_output=True)
-        if not job.get("keep_video"):
-            try:
-                (ROOT / job["video"]).unlink()
-                _log(jid, "video segment deleted (link + times + derived data kept)")
-            except OSError:
-                pass
+        # the analysed section stays LOCAL next to the results (out/ is git-ignored), so the Labels tab can show the
+        # real footage synced with the 3D; never uploaded. "keep video" also keeps the original in videos/.
+        try:
+            import shutil
+            dst = ROOT / "out" / job["clip"] / "video.mp4"
+            (shutil.copy2 if job.get("keep_video") else shutil.move)(str(ROOT / job["video"]), str(dst))
+            _log(jid, "video section kept locally for labelling: out/<clip>/video.mp4 (git-ignored)")
+        except OSError:
+            pass
         _update(jid, stage="done", progress="ready", viewer=f"/viewer/index.html?clip={job['clip']}")
     except Exception as e:
         _log(jid, traceback.format_exc())
@@ -279,6 +282,15 @@ def fighters():
 @app.get("/", response_class=HTMLResponse)
 def home():
     return (ROOT / "app" / "index.html").read_text(encoding="utf-8")
+
+
+@app.middleware("http")
+async def _no_cache(request, call_next):
+    """The viewer and app pages change often during development: never serve them from the browser cache."""
+    resp = await call_next(request)
+    if request.url.path.startswith(("/viewer", "/out")) or request.url.path == "/":
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 app.mount("/viewer", StaticFiles(directory=ROOT / "viewer"), name="viewer")

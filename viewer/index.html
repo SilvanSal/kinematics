@@ -63,7 +63,10 @@
     <div id="pane_l" style="display:none">
       <p class="muted">Play at ¼× and press a key when a punch reaches <b>full extension</b>:<br>
         <b>J</b> jab · <b>C</b> cross · <b>H</b> lead hook · <b>K</b> rear hook · <b>U</b> lead uppercut · <b>I</b> rear uppercut ·
-        <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the last label</p>
+        <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the nearest label · <b>Space</b> play/pause · <b>←/→</b> frame by frame</p>
+      <div class="row">Labelling: <button id="lab_who_a" class="small on">athlete</button><button id="lab_who_o" class="small">opponent</button><span class="muted">(<b>O</b> switches)</span></div>
+      <video id="lab_vid" muted playsinline preload="auto" style="width:100%;margin:6px 0;border-radius:6px;background:#000"></video>
+      <div id="lab_vid_note" class="muted" style="display:none">Video not kept for this clip: tick "keep video" in the app to label next to the real footage.</div>
       <div class="row"><button id="lab_save">Save labels</button><button id="lab_dl">Download JSON</button><span id="lab_status" class="muted"></span></div>
       <div id="lab_list" style="margin-top:8px"></div>
     </div>
@@ -500,10 +503,17 @@ const showTab = k => { for (const x of ['v', 'a', 'l']){ $('#pane_' + x).style.d
 $('#tab_v').onclick = () => showTab('v'); $('#tab_a').onclick = () => showTab('a'); $('#tab_l').onclick = () => showTab('l');
 
 // ---------- manual labels (ground truth for learning punch patterns) ----------
-let LABELS = [], labelClip = null;
+let LABELS = [], labelClip = null, LROLE = 'athlete';
+const setWho = r => { LROLE = r; $('#lab_who_a').classList.toggle('on', r === 'athlete'); $('#lab_who_o').classList.toggle('on', r === 'opponent'); };
+$('#lab_who_a').onclick = () => setWho('athlete'); $('#lab_who_o').onclick = () => setWho('opponent');
+function syncVideo(){          // real footage next to the 3D, same clock (viewer t = seconds into the analysed section)
+  const v = $('#lab_vid'); if (!v || $('#pane_l').style.display === 'none' || v.readyState < 1) return;
+  if (!playing){ if (!v.paused) v.pause(); if (Math.abs(v.currentTime - t) > 0.02) v.currentTime = t; return; }
+  v.playbackRate = speed; if (v.paused) v.play().catch(() => {}); if (Math.abs(v.currentTime - t) > 0.15) v.currentTime = t;
+}
 const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
 function renderLabels(){
-  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
+  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b> <span class="muted">${l.role || 'athlete'}</span></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
   $('#lab_list').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); LABELS.splice(+a.dataset.del, 1); renderLabels(); });
   $('#lab_list').querySelectorAll('.ev').forEach(el => el.ondblclick = () => seek(LABELS[+el.dataset.i].t));
   $('#lab_status').textContent = `${LABELS.length} labels`;
@@ -513,13 +523,17 @@ function renderLabels(){
 }
 async function loadLabels(clip){
   labelClip = clip; LABELS = [];
+  const v = $('#lab_vid'); $('#lab_vid_note').style.display = 'none'; v.style.display = '';
+  v.onerror = () => { v.style.display = 'none'; $('#lab_vid_note').style.display = ''; };
+  v.src = `/out/${clip}/video.mp4`;
   try { const r = await fetch(`/api/labels/${clip}`); if (r.ok) LABELS = (await r.json()).labels || []; } catch {}
   renderLabels();
 }
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
-  if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head' }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l'); }
+  if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); return; }
+  if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l'); }
   else if (k === 'b' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); last.target = 'body'; renderLabels(); }
   else if (e.key === 'Delete' && LABELS.length){ const last = LABELS.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); LABELS.splice(LABELS.indexOf(last), 1); renderLabels(); }
 });
@@ -573,6 +587,7 @@ function seek(time){
   for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); drawSkeleton(p, f); drawAngles(p, f); drawCoM(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
   for (const pl of [P_BONE, P_BALL, P_DOT, P_LINE, P_HEAD]) pl.end();
   if (D.prints) drawFootprints(t); else printGroup.clear();
+  syncVideo();
   $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
   document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
   $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}× · ${fps} fps`;

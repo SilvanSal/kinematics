@@ -21,9 +21,11 @@ FEATURES = ["path_straightness", "path_forward_share", "path_lateral_share", "pa
             "peak_speed", "peak_accel", "extension_ms", "pelvis_turn", "chest_turn"]
 
 
-def _load(clip):
+def _load(clip, role="athlete"):
     d = json.loads((ROOT / "viewer" / "data" / f"{clip}.json").read_text(encoding="utf-8"))
-    p = next(q for q in d["people"] if q["role"] == "athlete")
+    p = next((q for q in d["people"] if q["role"] == role), None)
+    if p is None:
+        return None
     names = list(d["kp_names"])
     J = {n: i for i, n in enumerate(names)}
     for s, a in (("l", "l_hand_9"), ("r", "r_hand_9")):
@@ -96,8 +98,18 @@ def dataset(clips, window_s=0.25):
         if not lab_p.exists():
             print(f"{clip}: no labels yet (label in the viewer -> Labels tab)")
             continue
-        labels = json.loads(lab_p.read_text(encoding="utf-8"))["labels"]
-        X, J, fps, frames, fwd = _load(clip)
+        all_labels = json.loads(lab_p.read_text(encoding="utf-8"))["labels"]
+        for role in sorted({lb.get("role", "athlete") for lb in all_labels}):
+            labels = [lb for lb in all_labels if lb.get("role", "athlete") == role]
+            loaded = _load(clip, role)
+            if loaded is None:
+                continue
+            rows += _rows_for(clip, role, labels, *loaded, window_s)
+    return rows
+
+
+def _rows_for(clip, role, labels, X, J, fps, frames, fwd, window_s):
+        rows = []
         fidx = {int(f): i for i, f in enumerate(frames)}
         cands = candidates(X, J, fps)
         used = set()
@@ -111,14 +123,15 @@ def dataset(clips, window_s=0.25):
                 continue
             used.add(best[1])
             s, a, p = cands[best[1]]
-            rows.append(dict(clip=clip, side=s, frame=int(frames[p]), label=lb["label"], target=lb.get("target"),
+            rows.append(dict(clip=clip, role=role, side=s, frame=int(frames[p]), label=lb["label"], target=lb.get("target"),
                              **measure(X, J, fps, s, a, p, fwd)))
+        # the labelled stretch: from the first to the last label of this fighter (+-1 s)
         lo, hi = min(l["frame"] for l in labels) - fps, max(l["frame"] for l in labels) + fps
         for k, (s, a, p) in enumerate(cands):          # unlabelled peaks inside the labelled stretch = not a punch
             if k not in used and lo <= frames[p] <= hi:
-                rows.append(dict(clip=clip, side=s, frame=int(frames[p]), label="not_a_punch", target=None,
+                rows.append(dict(clip=clip, role=role, side=s, frame=int(frames[p]), label="not_a_punch", target=None,
                                  **measure(X, J, fps, s, a, p, fwd)))
-    return rows
+        return rows
 
 
 def learn(clips):
