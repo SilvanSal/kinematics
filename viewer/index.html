@@ -28,6 +28,8 @@
   #legend { position:absolute; right:12px; bottom:12px; background:rgba(0,0,0,.55); color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.6; }
   .sw { display:inline-block; width:22px; height:4px; border-radius:2px; vertical-align:middle; margin-right:6px; }
   .muted { color:var(--muted); font-size:12px; }
+  .disp label { display:block; margin:3px 0; font-size:13px; cursor:pointer; } .disp label.sub { margin-left:22px; font-size:12px; color:var(--muted); }
+  .disp select { padding:2px 6px; font-size:12px; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -44,7 +46,6 @@
       <button id="prev">◀ frame</button><button id="next">frame ▶</button>
       <span style="flex:1"></span>
       <select id="trailmode"><option value="punch">Trails: active punch</option><option value="arms">Trails: arms + head</option><option value="all">Trails: all joints</option><option value="feet">Trails: feet</option><option value="off">Trails: off</option></select>
-      <button id="skel">Joints</button>
       <select id="cam"><option value="orbit">Camera: free</option><option value="side">Side</option><option value="front">Front</option><option value="back">Behind</option><option value="top">Top</option></select>
     </div>
     <div id="timeline"><input id="slider" type="range" min="0" value="0" step="0.001"></div>
@@ -53,6 +54,18 @@
     <h1>3D movement viewer</h1>
     <div class="row"><select id="clip"></select></div>
     <p class="muted">Drag to rotate · scroll to zoom · right-drag to pan. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
+    <h2>Display</h2>
+    <div id="display" class="disp">
+      <label>Body <select id="d_body"><option value="solid">solid</option><option value="xray">x-ray</option><option value="hidden">hidden</option></select></label>
+      <label><input type="checkbox" id="d_skel" checked> Stick figure</label>
+      <label class="sub">colours <select id="d_skelcol"><option value="chain">by chain</option><option value="lr">left red / right green</option></select></label>
+      <label><input type="checkbox" id="d_joints"> Joint dots</label>
+      <label><input type="checkbox" id="d_marks" checked> Skin landmarks</label>
+      <label><input type="checkbox" id="d_angles"> Joint angles (elbows, knees)</label>
+      <label><input type="checkbox" id="d_com"> Centre of mass + base of support</label>
+      <label><input type="checkbox" id="d_prints" checked> Footprints</label>
+      <label><input type="checkbox" id="d_grid" checked> Floor grid</label>
+    </div>
     <h2>Environment</h2><div id="envname" class="muted">none</div>
     <h2>Athlete</h2><div id="ath"></div>
     <h2>Punches</h2><div id="evlist"></div>
@@ -135,6 +148,11 @@ function legend(mode){
 let LANDMARKS = null;
 let data, people = [], t = 0, duration = 1, tStart = 0, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
 const trailGroup = new THREE.Group(); scene.add(trailGroup);
+const skelGroup = new THREE.Group(); scene.add(skelGroup);      // stick figure
+const overlayGroup = new THREE.Group(); scene.add(overlayGroup); // angles, centre of mass
+const D = Object.assign({ body:'solid', skel:true, skelcol:'chain', joints:false, marks:true, angles:false, com:false, prints:true, grid:true },
+                        (() => { try { return JSON.parse(localStorage.getItem('ma_display') || '{}'); } catch { return {}; } })());
+function saveD(){ try { localStorage.setItem('ma_display', JSON.stringify(D)); } catch {} }   // storage may be blocked (data: URLs)
 const jointGroup = new THREE.Group(); scene.add(jointGroup);
 const printGroup = new THREE.Group(); scene.add(printGroup);   // footprints (foot contacts from calibration)
 const camGroup = new THREE.Group(); scene.add(camGroup);       // the recording phone
@@ -238,8 +256,81 @@ function drawTrails(person, f){
     const head = new THREE.Mesh(new THREE.SphereGeometry(.016, 12, 8), new THREE.MeshBasicMaterial({ color: base })); head.position.copy(sm[sm.length-1]); trailGroup.add(head);
   }
 }
+// stick figure: bones between tracked joints (drawn on top of the body)
+const BONES2 = [['neck','nose'],['neck','l_shoulder'],['neck','r_shoulder'],['l_shoulder','r_shoulder'],['l_hip','r_hip'],
+  ['l_shoulder','l_hip'],['r_shoulder','r_hip'],['l_shoulder','l_elbow'],['l_elbow','l_wrist'],['l_wrist','l_fist'],
+  ['r_shoulder','r_elbow'],['r_elbow','r_wrist'],['r_wrist','r_fist'],['l_hip','l_knee'],['l_knee','l_ankle'],['l_ankle','l_heel'],
+  ['l_heel','l_big_toe'],['l_ankle','l_big_toe'],['r_hip','r_knee'],['r_knee','r_ankle'],['r_ankle','r_heel'],['r_heel','r_big_toe'],['r_ankle','r_big_toe']];
+const CHAINKEY = { shoulder:'acromion', elbow:'elbow', wrist:'fist', fist:'fist', hip:'hip', knee:'knee', ankle:'ankle', heel:'heel', big_toe:'big_toe', nose:'nose', neck:'neck' };
+function boneColor(a, b){
+  const side = a[1] === '_' && b[1] === '_' && a[0] === b[0] ? a[0] : 'c';
+  if (D.skelcol === 'lr') return new THREE.Color(side === 'l' ? 0xe5484d : side === 'r' ? 0x30a46c : 0xdddddd);
+  const key = CHAINKEY[b.replace(/^[lr]_/, '')] || 'neck';
+  return trailColor(key, side);
+}
+function drawSkeleton(person, f){
+  if (!D.skel) return;
+  const pts = [], cols = [];
+  for (const [a, b] of BONES2){ if (!(a in person.K) || !(b in person.K)) continue;
+    const A = person.kp(a, f), B = person.kp(b, f), c = boneColor(a, b); pts.push(A.x, A.y, A.z, B.x, B.y, B.z); cols.push(c.r, c.g, c.b, c.r, c.g, c.b); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: .95 }));
+  lines.renderOrder = 20; skelGroup.add(lines);
+  // thicker look: small spheres on the joints of the stick figure
+  for (const n of new Set(BONES2.flat())){ if (!(n in person.K)) continue;
+    const s = new THREE.Mesh(new THREE.SphereGeometry(.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+    s.position.copy(person.kp(n, f)); s.renderOrder = 21; skelGroup.add(s); }
+}
+function label(text, pos, color = '#ffd23f'){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 48; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,.65)'; x.fillRect(0, 0, 128, 48); x.fillStyle = color; x.font = 'bold 30px system-ui'; x.textAlign = 'center'; x.fillText(text, 64, 35);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false })); sp.scale.set(.16, .06, 1); sp.position.copy(pos); sp.renderOrder = 30; return sp;
+}
+function drawAngles(person, f){
+  if (!D.angles) return;
+  for (const [a, j, b] of [['l_shoulder','l_elbow','l_wrist'],['r_shoulder','r_elbow','r_wrist'],['l_hip','l_knee','l_ankle'],['r_hip','r_knee','r_ankle']]){
+    if (!(a in person.K)) continue;
+    const A = person.kp(a, f), J = person.kp(j, f), B = person.kp(b, f);
+    const u = A.clone().sub(J).normalize(), v = B.clone().sub(J).normalize(), ang = Math.acos(Math.max(-1, Math.min(1, u.dot(v))));
+    const pts = []; for (let k = 0; k <= 16; k++){ const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3().crossVectors(u, v).normalize(), ang * k / 16);
+      pts.push(J.clone().add(u.clone().applyQuaternion(q).multiplyScalar(.07))); }
+    const arc = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false })); arc.renderOrder = 25; overlayGroup.add(arc);
+    overlayGroup.add(label(`${Math.round(THREE.MathUtils.radToDeg(ang))}°`, J.clone().add(u.clone().add(v).normalize().multiplyScalar(-.1))));
+  }
+}
+// whole-body centre of mass from segment masses (Dempster/Winter fractions) + base of support of the planted feet
+const SEG = [ // [proximal, distal, mass fraction, COM position from proximal]
+  ['neck','nose',.081,.5], ['l_shoulder','l_elbow',.028,.436], ['r_shoulder','r_elbow',.028,.436], ['l_elbow','l_wrist',.016,.43], ['r_elbow','r_wrist',.016,.43],
+  ['l_wrist','l_fist',.006,.506], ['r_wrist','r_fist',.006,.506], ['l_hip','l_knee',.1,.433], ['r_hip','r_knee',.1,.433], ['l_knee','l_ankle',.0465,.433],
+  ['r_knee','r_ankle',.0465,.433], ['l_heel','l_big_toe',.0145,.5], ['r_heel','r_big_toe',.0145,.5] ];
+function drawCoM(person, f){
+  if (!D.com || !('l_hip' in person.K)) return;
+  const K = n => person.kp(n, f);
+  const sh = K('l_shoulder').add(K('r_shoulder')).multiplyScalar(.5), hp = K('l_hip').add(K('r_hip')).multiplyScalar(.5);
+  let com = sh.clone().lerp(hp, .5).multiplyScalar(.497), m = .497;          // trunk
+  for (const [a, b, w, r] of SEG){ if (!(a in person.K) || !(b in person.K)) continue; com.add(K(a).lerp(K(b), r).multiplyScalar(w)); m += w; }
+  com.multiplyScalar(1 / m);
+  // base of support: convex hull (on the floor) of sole points that are near the floor
+  const sole = ['l_heel','l_big_toe','l_small_toe','r_heel','r_big_toe','r_small_toe'].filter(n => n in person.K).map(K).filter(p => p.y < .06);
+  const hull = convexHull(sole.map(p => [p.x, p.z]));
+  const proj = [com.x, com.z], inside = hull.length >= 3 && pointInPoly(proj, hull);
+  const col = inside ? 0x30a46c : 0xf5a524;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(.03, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); ball.position.copy(com); ball.renderOrder = 26; overlayGroup.add(ball);
+  overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([com, new THREE.Vector3(com.x, .005, com.z)]), new THREE.LineDashedMaterial({ color: col, dashSize: .03, gapSize: .02 })).computeLineDistances());
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(.025, 20), new THREE.MeshBasicMaterial({ color: col })); dot.rotation.x = -Math.PI/2; dot.position.set(com.x, .006, com.z); overlayGroup.add(dot);
+  if (hull.length >= 3){ const pts = hull.map(([x, z]) => new THREE.Vector3(x, .006, z)); pts.push(pts[0].clone());
+    overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col }))); }
+}
+function convexHull(P){ if (P.length < 3) return P; P = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0]); const lo = [], up = [];
+  for (const p of P){ while (lo.length >= 2 && cr(lo[lo.length-2], lo[lo.length-1], p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of P.slice().reverse()){ while (up.length >= 2 && cr(up[up.length-2], up[up.length-1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1)); }
+function pointInPoly([x, y], poly){ let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+  const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
+
 function drawJoints(person, f){
-  if (!showJoints && person.model) return;   // without a body model, always show the keypoint skeleton
+  if (!D.joints) return;
   for (const name of TRAIL_SETS.all){ if (!(name in person.K)) continue;
     const s = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), new THREE.MeshBasicMaterial({ color: trailColor(keyOf(name), sideOf(name)), depthTest: !!person.model ? false : true }));
     s.position.copy(person.kp(name, f)); s.renderOrder = 10; jointGroup.add(s); }
@@ -268,15 +359,24 @@ async function loadClip(name){
     const m = document.createElement('div'); m.className = 'qa'; m.style.cssText = `position:absolute;top:30px;height:4px;width:2px;background:${col};left:${pos(f/data.fps)}`; tl.appendChild(m); }));
   document.querySelectorAll('[data-t]').forEach(el => el.onclick = () => seek(+el.dataset.t));
   const ath = people.find(p => p.p.role==='athlete'); const c = ath.kp('l_hip', 0).add(ath.kp('r_hip', 0)).multiplyScalar(.5);
-  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera();
+  controls.target.set(c.x, 1.0, c.z); setCam($('#cam').value); drawCamera(); applyDisplay();
   seek(tStart);
 }
 
+function applyDisplay(){
+  for (const p of people){ if (!p.model) continue;
+    p.model.visible = D.body !== 'hidden';
+    p.model.traverse(o => { if (o.isMesh && o.material?.userData?.uniforms){ const m = o.material;
+      m.transparent = D.body === 'xray'; m.opacity = D.body === 'xray' ? .22 : 1; m.depthWrite = D.body !== 'xray';
+      if (m.userData.nMarks === undefined) m.userData.nMarks = m.userData.uniforms.uNMarkers.value;
+      m.userData.uniforms.uNMarkers.value = D.marks ? m.userData.nMarks : 0; m.needsUpdate = true; } }); }
+  envGroup.children.forEach(o => { if (o.isLineSegments) o.visible = D.grid; });
+}
 function seek(time){
   t = Math.max(tStart, Math.min(duration, time)); $('#slider').value = t;
-  trailGroup.clear(); jointGroup.clear(); let active = null;
-  for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
-  drawFootprints(t);
+  trailGroup.clear(); jointGroup.clear(); skelGroup.clear(); overlayGroup.clear(); let active = null;
+  for (const p of people){ const f = p.update(t); drawTrails(p, f); drawJoints(p, f); drawSkeleton(p, f); drawAngles(p, f); drawCoM(p, f); if (p.p.role==='athlete') active = activeEvent(p.p, f); }
+  if (D.prints) drawFootprints(t); else printGroup.clear();
   $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
   document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
   $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}×`;
@@ -296,8 +396,10 @@ $('#play').onclick = () => { playing = !playing; $('#play').textContent = playin
 $('#prev').onclick = () => seek(t - 1/data.fps); $('#next').onclick = () => seek(t + 1/data.fps);
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); seek(t); });
 $('#trailmode').onchange = e => { trailMode = e.target.value; legend(trailMode); seek(t); };
-$('#skel').onclick = e => { showJoints = !showJoints; e.target.classList.toggle('on', showJoints); seek(t); };
+
 $('#cam').onchange = e => setCam(e.target.value);
+for (const k of ['skel','joints','marks','angles','com','prints','grid']){ const el = $('#d_' + k); el.checked = D[k]; el.onchange = () => { D[k] = el.checked; saveD(); applyDisplay(); seek(t); }; }
+for (const k of ['body','skelcol']){ const el = $('#d_' + k); el.value = D[k]; el.onchange = () => { D[k] = el.value; saveD(); applyDisplay(); seek(t); }; }
 addEventListener('keydown', e => { if (e.key===' ') { $('#play').click(); e.preventDefault(); } if (e.key==='ArrowRight') $('#next').click(); if (e.key==='ArrowLeft') $('#prev').click(); });
 
 const clock = new THREE.Clock();
@@ -318,6 +420,7 @@ window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }
 window.__view = (p, tg) => { camera.position.set(...p); controls.target.set(...tg); controls.update(); };
 window.__landmarks = () => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh) out.push(...placeLandmarks(o.geometry, bindPositions(o), LANDMARKS).map(p => [p.name, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)])); }); return out; };
 window.__verts = (x, y, w) => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh){ const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++){ const vx = P.getX(i), vy = P.getY(i); if (Math.abs(vx-x) < w && Math.abs(vy-y) < w) out.push(+P.getZ(i).toFixed(3)); } } }); return out.sort((a,b)=>a-b); };
+window.__display = o => { Object.assign(D, o); applyDisplay(); seek(t); };
 window.__ready = true;
 </script>
 </body>

@@ -3,6 +3,7 @@
 AI video analysis of sports technique (starting with boxing): phone video → tracked 3D skeleton →
 recognised actions (punch numbers 1–6) → combinations → parameters → comparison with pro references.
 
+- **How the pipeline works (plain language): [docs/PIPELINE.md](docs/PIPELINE.md)**
 - Concept & research: [RESEARCH.md](RESEARCH.md)
 - UI & user journey: [docs/UI_DESIGN.md](docs/UI_DESIGN.md)
 - How Claude sets up a new sport: [sport_packs/_recipe/SETUP_PIPELINE.md](sport_packs/_recipe/SETUP_PIPELINE.md)

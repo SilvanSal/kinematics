@@ -71,6 +71,9 @@ with file:// in the browser pane. The pane has no network: everything must be in
   resampling ×3 (full clips) / ×2 (excerpts). Wrist velocity jumps p95 2.1 → 1.1 m/s. Display only.
 - Viewer timeline starts at the first data frame (excerpts started at 2.29 s but the timeline at 0 s = bug).
 - Ring scene: black surroundings, subtle canvas grid (0.5 m minor / 1 m major).
+- Viewer **Display panel** (persisted in localStorage when allowed): body solid/x-ray/hidden, stick figure (chain or
+  left red/right green), joint dots, skin landmarks, joint angles (elbows/knees), centre of mass (segment-mass model)
+  + base of support (green inside / orange outside), footprints, grid. Plain-language overview: docs/PIPELINE.md.
 - LLM role (user + decided): research (sport packs), video selection, interpretation/coaching, and naming
   **unclassified moves** (cluster unknown events → keyframes → Claude proposes a name → user confirms once → new rule).
   Everything measurable stays deterministic. TODO: implement the unclassified-move loop.
