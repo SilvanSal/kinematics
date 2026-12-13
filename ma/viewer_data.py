@@ -146,13 +146,15 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
     soles = [K0[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe", "l_toe", "r_toe")
              if n in K0]
     for p in people:
-        if p.get("calibrated") or not soles:
+        if not soles:
             continue
         k = np.array(p["kp3d"])
         low = k[:, soles, 1].min(1)
         n_ = len(low)
         wdw = max(5, int(0.2 * fps) | 1)
         dy = -(savgol_filter(low, min(wdw, n_ - (1 - n_ % 2)), 2) if n_ >= 7 else low)
+        if p.get("calibrated"):
+            dy = np.zeros(n_)          # calibrated: the floor is known, keep real jumps
         k[..., 1] += dy[:, None]
         # footstep odometry (no sliding): while a foot is planted it must stay on its spot; the body is shifted
         # horizontally each frame by the planted foot's apparent motion (both planted: average). Removes camera
