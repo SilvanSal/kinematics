@@ -17,7 +17,8 @@ from . import db, events as E, pose3d, quality, render, track, video
 
 # Geometry chain switches, decided by measurement (ma/chaincheck.py, 2026-12-13): both broke the video match
 APPLY_GVHMR_PATH = False
-JOINT_FIT = True             # both fighters fitted together in the ring (ma/jointfit.py)
+JOINT_FIT = False            # joint fit with hard foot rules made bodies wobble (user, 2026-12-13): off
+FOOT_LOCK_IN_OPTIMISER = False   # same reason: planted feet are not forced in the optimiser
 WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -142,7 +143,7 @@ def main():
                                        for t_, r_ in roles.items()},
                              contacts=contacts,
                              cam_motion=(dict(T=T_all, n=vi["n_frames"], w=vi["width"], h=vi["height"], shots=shots)
-                                         if T_all is not None else None))
+                                         if T_all is not None and FOOT_LOCK_IN_OPTIMISER else None))
         sk = {}
         for tid, r in res.items():
             idx = {int(f): i for i, f in enumerate(tracks[tid]["frames"])}
@@ -184,14 +185,21 @@ def main():
                         for t_ in roles:
                             sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
                         JF.fit(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps)
+                        from . import smoothing as SM
+                        for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
+                            SM.apply(sk[t_], fps)
                         CC.report("joint fit", sk, list(roles), cam_, tracks, fps)
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps)
                         CC.report("feet on canvas", sk, list(roles), cam_, tracks, fps)
+                        from . import smoothing as SM
+                        for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
+                            SM.apply(sk[t_], fps)
+                        CC.report("smoothing", sk, list(roles), cam_, tracks, fps)
                     # GVHMR (video model, contact-aware): the fighters' floor paths + foot contacts, fitted onto
                     # the ring placement -> no jitter / sliding; SAM keeps the detailed body
                     from . import gvhmr as GVH
-                    g_ = GVH.run(vp, tracks, roles, cam_, fps, out)
+                    g_ = GVH.run(vp, tracks, roles, cam_, fps, out) if APPLY_GVHMR_PATH else {}   # unused -> not run
                     # measured (chaincheck): GVHMR's path pulls the bodies 60-120 px off the video -> NOT applied
                     # as the path; kept as evidence only (foot contacts) until a combination is validated
                     for t_ in roles:
@@ -222,6 +230,11 @@ def main():
             _RG.separate(sk, list(roles), fps)
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
+    # overlay for the Labels tab: final 3D drawn onto the video from the solved TV camera
+    if cam_ is not None:
+        from . import chaincheck as _CC
+        for tid in roles:
+            sk[tid]["proj2d"] = _CC.project_all(sk[tid], cam_)
     (out / "qa_report.json").write_text(json.dumps({r["role"]: r for r in qa_reports.values()}, indent=1),
                                         encoding="utf-8")
 

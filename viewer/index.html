@@ -65,7 +65,11 @@
         <b>J</b> jab · <b>C</b> cross · <b>H</b> lead hook · <b>K</b> rear hook · <b>U</b> lead uppercut · <b>I</b> rear uppercut ·
         <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the nearest label · <b>Space</b> play/pause · <b>←/→</b> frame by frame</p>
       <div class="row">Labelling: <button id="lab_who_a" class="small on">athlete</button><button id="lab_who_o" class="small">opponent</button><span class="muted">(<b>O</b> switches)</span></div>
-      <video id="lab_vid" muted playsinline preload="auto" title="click: play / pause" style="width:100%;margin:6px 0;border-radius:6px;background:#000;cursor:pointer"></video>
+      <div id="lab_wrap" style="position:relative;margin:6px 0">
+        <video id="lab_vid" muted playsinline preload="auto" title="click: play / pause" style="width:100%;display:block;border-radius:6px;background:#000;cursor:pointer"></video>
+        <canvas id="lab_ov" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
+      </div>
+      <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="lab_ovon" checked> show the fitted 3D skeleton on the video (red athlete, green opponent)</label>
       <div class="row"><button id="lab_play">▶ Play ¼×</button><button id="lab_back">◀ frame</button><button id="lab_fwd">frame ▶</button></div>
       <div class="muted" style="margin:6px 0 2px">At full extension of a punch, click:</div>
       <div id="lab_btns" style="display:flex;flex-wrap:wrap;gap:4px">
@@ -517,8 +521,28 @@ $('#lab_who_a').onclick = () => setWho('athlete'); $('#lab_who_o').onclick = () 
 // gives the presented frame's own timestamp), so pausing / stepping always stops both on the same frame.
 let fromVideo = false;
 const videoMaster = () => { const v = $('#lab_vid'); return v && v.style.display !== 'none' && $('#pane_l').style.display !== 'none' && v.readyState >= 1; };
+// fitted 3D skeleton drawn onto the video (projected with the solved TV camera, per frame) - one picture, no second view
+const OV_BONES = [[5,6],[5,7],[7,62],[6,8],[8,41],[9,10],[5,9],[6,10],[9,11],[11,13],[10,12],[12,14],[13,17],[13,15],[14,20],[14,18],[0,1],[0,2],[1,3],[2,4]];
+function drawOverlay(frame){
+  const c = $('#lab_ov'), v = $('#lab_vid');
+  if (!c || !data) return;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== W || c.height !== H){ c.width = W; c.height = H; }
+  const g = c.getContext('2d'); g.clearRect(0, 0, W, H);
+  if (!$('#lab_ovon').checked) return;
+  for (const p of data.people){
+    if (!p.proj2d) continue;
+    const i = p.frames.indexOf(frame); if (i < 0) continue;
+    const P = p.proj2d[i];
+    g.strokeStyle = p.role === 'athlete' ? 'rgba(255,70,70,.9)' : 'rgba(60,230,90,.9)'; g.lineWidth = 2;
+    g.beginPath();
+    for (const [a, b] of OV_BONES){ if (!P[a] || !P[b]) continue; g.moveTo(P[a][0] * W, P[a][1] * H); g.lineTo(P[b][0] * W, P[b][1] * H); }
+    g.stroke();
+  }
+}
 function onVideoFrame(now, meta){
   const v = $('#lab_vid');
+  drawOverlay(Math.round(meta.mediaTime * (data?.fps || 60)));
   if (videoMaster()){ fromVideo = true; seek(meta.mediaTime); fromVideo = false; }
   v.requestVideoFrameCallback(onVideoFrame);
 }
@@ -528,6 +552,7 @@ function syncVideo(){          // 3D moved by the user (slider, timeline, frame 
   if (!v.paused) return;                                   // while the video plays it drives the 3D
   const target = (Math.round(t * data.fps) + 0.5) / data.fps;   // middle of the frame -> the browser shows that frame
   if (Math.abs(v.currentTime - target) > 0.25 / data.fps) v.currentTime = target;
+  drawOverlay(Math.round(t * data.fps));
 }
 const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
 function renderLabels(){
@@ -544,6 +569,8 @@ async function loadLabels(clip){
   const v = $('#lab_vid'); $('#lab_vid_note').style.display = 'none'; v.style.display = '';
   v.onerror = () => { v.style.display = 'none'; $('#lab_vid_note').style.display = ''; };
   v.src = `/out/${clip}/video.mp4`;
+  v.onloadedmetadata = () => { v.currentTime = tStart + 0.5 / data.fps; };   // first frame that has 3D
+  $('#lab_ovon').onchange = () => drawOverlay(Math.round(t * data.fps));
   try { const r = await fetch(`/api/labels/${clip}`); if (r.ok) LABELS = (await r.json()).labels || []; } catch {}
   renderLabels();
 }
@@ -573,7 +600,8 @@ const setPlay = on => {
   if (!videoMaster()){ showPlaying(on); return; }
   const v = $('#lab_vid');
   if (on){
-    if (v.ended || v.currentTime >= v.duration - 1.5 / data.fps) v.currentTime = tStart;   // at the end: start again
+    if (v.ended || v.currentTime >= v.duration - 1.5 / data.fps || v.currentTime < tStart - 0.5 / data.fps)
+      v.currentTime = tStart + 0.5 / data.fps;            // start where the 3D starts; at the end: start again
     v.playbackRate = speed; v.play().catch(() => {});
   } else v.pause();
 };

@@ -139,6 +139,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                                                 "frame_end", "confidence")},
                           "flags": ev.get("quality_flags", [])} for ev in events_by_tid[tid]],
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
+        if s.get("proj2d") is not None:
+            p["proj2d"] = s["proj2d"]          # MHR70 joints in each frame of the video (0..1 image coords)
         p["unclassified"] = [{k: r[k] for k in ("hand", "frame_start", "frame_peak", "frame_end", "reasons")}
                              for r in meta[tid].get("rejected", [])]
         if analytics and tid in analytics:
@@ -264,7 +266,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             print(f"      baked root motion into glb: root rotation step p95 {p95:.1f} deg, max {mx:.1f} deg")
             from glb_smooth import smooth_resample
             # display = interpolation between frames only; smoothing belongs to the optimiser and GVHMR
-            size = smooth_resample(baked, baked, factor=display_upsample, fps=fps, smooth=not p.get("placement"))
+            # the mesh gets the same peak-preserving One-Euro filter as the analysed points (ma/smoothing.py)
+            size = smooth_resample(baked, baked, factor=display_upsample, fps=fps, smooth=True)
             print(f"      display smoothing: x{display_upsample} spline keyframes, glb {size / 1e6:.2f} MB")
             p["glb_b64"] = base64.b64encode(baked.read_bytes()).decode()
             p.pop("align")

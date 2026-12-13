@@ -350,6 +350,7 @@ def place(sk, tids, cam, ring, fps, log=True):
             s["markers"] = W(s["markers_cam"])
         s["floor_rot"] = M
         s["ring_M"], s["ring_o"] = M, o
+        inside_ropes(s, o, fps, log=log, name=t)
         s["lens_k"] = k
         s["in_ring"] = True
         s["ring_camera"] = o.tolist()                 # camera position in ring coordinates
@@ -413,3 +414,52 @@ def shift_cam(s, d_world):
         if key in s:
             s[key] = s[key] + dcam[:, None, :]
     s["cam_t"] = s["cam_t"] + dcam
+
+
+def inside_ropes(s, cam_pos, fps, ropes=3.05, margin=0.05, log=True, name=""):
+    """Rule: a fighter's feet are inside the ropes. Where they are not, the whole fighter is moved along the camera's
+    line of sight (the direction a single camera cannot measure well): his image position and his posture stay
+    exactly as they are. World arrays only; called before the camera-frame arrays are derived again."""
+    from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+    from .pose3d_sam import K
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
+    lim = ropes - margin
+    k = s["kp3d"]
+    n = len(k)
+    pel = k[:, [K["l_hip"], K["r_hip"]]].mean(1)
+    u = pel[:, [0, 2]] - np.asarray(cam_pos)[[0, 2]]
+    u /= np.linalg.norm(u, axis=1, keepdims=True) + 1e-9               # horizontal line of sight
+    lam = np.zeros(n)
+    for i in range(n):
+        F = k[i, soles][:, [0, 2]]
+        if np.abs(F).max() <= lim:
+            continue
+        # smallest move along +-u that brings every sole point inside the square (1D search)
+        best = None
+        for d in np.r_[np.arange(0.01, 3.0, 0.01), -np.arange(0.01, 3.0, 0.01)]:
+            if np.abs(F + d * u[i]).max() <= lim and (best is None or abs(d) < abs(best)):
+                best = d
+                break
+        if best is None:                                             # line of sight cannot fix it: push straight in
+            best = 0.0
+        lam[i] = best
+    if not lam.any():
+        return 0
+    # a move must not pop in for one frame: widen to the neighbourhood, then smooth
+    w = max(1, int(0.15 * fps))
+    big = np.where(np.abs(maximum_filter1d(np.abs(lam), 2 * w + 1)) > 0,
+                   np.sign(lam + 1e-12) * maximum_filter1d(np.abs(lam), 2 * w + 1), 0)
+    lam = gaussian_filter1d(big, sigma=w / 2)
+    d = np.zeros((n, 3))
+    d[:, 0], d[:, 2] = lam * u[:, 0], lam * u[:, 1]
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d) if "ring_M" in s else None
+    k2 = s["kp3d"][:, soles][..., [0, 2]]
+    if log:
+        print(f"      ropes rule ({name}): feet outside in {np.mean(np.abs(k[:, soles][..., [0, 2]]).max(axis=(1, 2)) > ropes):.0%} "
+              f"of frames -> {np.mean(np.abs(k2).max(axis=(1, 2)) > ropes):.0%}; moved along the line of sight up to "
+              f"{np.abs(lam).max() * 100:.0f} cm")
+    return int((lam != 0).sum())

@@ -45,7 +45,21 @@ def detect_shots(path, threshold=0.55, min_len=10):
     return [(bounds[k], bounds[k + 1] - 1) for k in range(len(bounds) - 1)]
 
 
+_MOTION_MEMO = {}
+
+
 def camera_motion(path, shots, person_boxes=None, step=2, max_side=640):
+    """Memoised: the pipeline asks several times with the same inputs (each call is a full pass over the video)."""
+    import hashlib
+    import pickle
+    key = (str(path), tuple(map(tuple, shots)), step, max_side,
+           hashlib.md5(pickle.dumps(sorted((k, np.asarray(v).round(1).tobytes()) for k, v in (person_boxes or {}).items()))).hexdigest())
+    if key not in _MOTION_MEMO:
+        _MOTION_MEMO[key] = _camera_motion(path, shots, person_boxes, step, max_side)
+    return _MOTION_MEMO[key]
+
+
+def _camera_motion(path, shots, person_boxes=None, step=2, max_side=640):
     """Classify each shot's camera as static / pan-zoom / handheld from the BACKGROUND motion.
 
     Background features (corners) are tracked with optical flow between frames, people are masked out (boxes),

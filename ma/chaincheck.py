@@ -94,3 +94,19 @@ def report(stage, sk, tids, cam, tracks, fps, log=True):
             for t, v in out.items())
               + (f" | overlap {ov[0]}/{ov[1]} frames" if ov else ""))
     return out
+
+
+def project_all(s, cam, every=1):
+    """Final 3D points projected into every frame of the video (pixels / image size), for the overlay on the video."""
+    if "kp3d_cam" not in s:
+        return None
+    fr = np.asarray(s["frames"]).astype(int)
+    k = s.get("lens_k", 1.0)
+    out = []
+    for i, f in enumerate(fr):
+        X = s["kp3d_cam"][i][:70] @ cam["R"][f]
+        F = cam["focal"] * k * cam["zoom"][f]
+        z = np.clip(X[:, 2], 0.1, None)
+        uv = np.stack([(cam["w"] / 2 + F * X[:, 0] / z) / cam["w"], (cam["h"] / 2 + F * X[:, 1] / z) / cam["h"]], 1)
+        out.append(np.round(uv, 4).tolist())
+    return out
