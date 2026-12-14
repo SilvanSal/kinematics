@@ -126,8 +126,8 @@ def _post(raws, tracks, track_ids, fps, est, lm_idx, lm_names, refine, static_ca
             if cam_poses is not None:
                 fr_ = np.asarray(raws[tid]["frames"]).astype(int)
                 cref = {"R": cam_poses[1][fr_], "zoom": cam_poses[0][fr_]}
-            raws[tid] = RF.refine(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size, height_m=h,
-                                  contacts=con, cam_ref=cref)
+            raws[tid] = RF.refine_chunked(raws[tid], kp2d, est, fps, lm_idx, static_camera=static_camera, size=size,
+                                          height_m=h, contacts=con, cam_ref=cref)
     out = {tid: _finalise(raws[tid], fps, smooth=not refine) for tid in track_ids}
     for tid in track_ids:
         if raws[tid].get("occluded") is not None:

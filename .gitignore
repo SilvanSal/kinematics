@@ -17,3 +17,4 @@ data/*.db
 viewer/data/
 screens/*.mp4
 research/transcripts/
+archive/

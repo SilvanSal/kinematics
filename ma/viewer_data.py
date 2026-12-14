@@ -1,6 +1,7 @@
 """Viewer JSON v2 + per-person rigged body (.glb) export."""
 import base64
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -118,8 +119,34 @@ def anchored_odometry(corr, locked, fps, tau_free=0.3, tau_planted=3.0):
     return F
 
 
+def clip_title(clip, athlete=None, opponent=None):
+    """'Mike Tyson vs. Peter McNeeley (0:05-0:13)' for the clip menu; the clip id stays the file name."""
+    m = re.search(r"_(\d+)-(\d+)$", clip)
+    rng = f" ({int(m.group(1)) // 60}:{int(m.group(1)) % 60:02d}-{int(m.group(2)) // 60}:{int(m.group(2)) % 60:02d})" if m else ""
+    who = f"{athlete} vs. {opponent}" if athlete and opponent else (athlete or clip)
+    return who + rng
+
+
+def write_index(vdir):
+    """Clip menu: [{id, title}] for every viewer data file."""
+    items = []
+    for f in sorted(vdir.glob("*.json")):
+        if f.stem == "index":
+            continue
+        title = f.stem
+        try:
+            with open(f, encoding="utf-8") as fh:
+                head = fh.read(4000)
+            m = re.search(r'"title":\s*"([^"]+)"', head)
+            title = m.group(1) if m else title
+        except OSError:
+            pass
+        items.append({"id": f.stem, "title": title})
+    (vdir / "index.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+
+
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
-          calib=None, cam_motion=None, qa=None, display_upsample=3, analytics=None):
+          calib=None, cam_motion=None, qa=None, display_upsample=3, analytics=None, title=None):
     people = []
     # virtual markers (anatomical landmarks) travel with the keypoints, as extra points named "m_<landmark>"
     mnames = next((sk[t_]["marker_names"] for t_ in roles if "marker_names" in sk[t_]), None)
@@ -281,7 +308,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         p.pop("_cc", None)
         p.pop("_ring", None)
         p.pop("_gv", None)
-    data = {"version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
+    data = {"title": title or vp.stem, "version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:
         lm = ROOT / "models" / "mhr" / "landmarks_lod3.json"
@@ -295,6 +322,5 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
     vdir = ROOT / "viewer" / "data"
     vdir.mkdir(parents=True, exist_ok=True)
     (vdir / f"{vp.stem}.json").write_text(json.dumps(data), encoding="utf-8")
-    names = sorted(p.stem for p in vdir.glob("*.json") if p.stem != "index")
-    (vdir / "index.json").write_text(json.dumps(names), encoding="utf-8")
+    write_index(vdir)
     return data

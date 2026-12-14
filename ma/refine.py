@@ -227,3 +227,58 @@ def refine(r, kp2d, est, fps, lm_idx, static_camera=False, size=None, iters=150,
     if log:
         print(f"      refine done in {time.time() - t0:.0f}s (contacts l {contacts['l'].sum()}, r {contacts['r'].sum()})")
     return out
+
+
+PER_FRAME = ("frames", "mhr", "shape", "scale", "kp3d", "cam_t", "joints", "focal", "markers", "global_rot", "body_pose",
+             "hand_pose", "occluded")
+POSITIONS = ("kp3d", "cam_t", "joints", "markers")
+
+
+def refine_chunked(r, kp2d, est, fps, lm_idx, chunk=400, overlap=40, contacts=None, cam_ref=None, log=True, **kw):
+    """Long clips in pieces (graphics memory stays the same for any length). Every piece uses the SAME body build
+    (shape / bone scales = median of the whole clip), positions are blended across the overlap, joint angles switch
+    in the middle of it (blending Euler angles can jump)."""
+    n = len(r["frames"])
+    if n <= chunk + overlap:
+        return refine(r, kp2d, est, fps, lm_idx, contacts=contacts, cam_ref=cam_ref, log=log, **kw)
+    r = dict(r)
+    r["shape"] = np.repeat(np.median(np.asarray(r["shape"]), 0)[None], n, 0)
+    r["scale"] = np.repeat(np.median(np.asarray(r["scale"]), 0)[None], n, 0)
+    starts = list(range(0, n - overlap, chunk))
+    pieces = []
+    for k, s in enumerate(starts):
+        e = min(n, s + chunk + overlap)
+        sub = {key: (np.asarray(v)[s:e] if key in PER_FRAME and v is not None and len(v) == n else v) for key, v in r.items()}
+        con = {q: np.asarray(contacts[q])[s:e] for q in "lr"} if contacts is not None else None
+        cref = {q: np.asarray(cam_ref[q])[s:e] for q in ("R", "zoom")} if cam_ref is not None else None
+        if log:
+            print(f"      refine piece {k + 1}/{len(starts)}: frames {s}-{e - 1}", flush=True)
+        pieces.append((s, e, refine(sub, kp2d[s:e], est, fps, lm_idx, contacts=con, cam_ref=cref, log=False, **kw)))
+        if e == n:
+            break
+    out = dict(pieces[0][2])
+    keys = [key for key, v in pieces[0][2].items() if isinstance(v, np.ndarray) and len(v) == pieces[0][1] - pieces[0][0]]
+    full = {key: np.zeros((n,) + pieces[0][2][key].shape[1:], pieces[0][2][key].dtype) for key in keys}
+    for i, (s, e, o) in enumerate(pieces):
+        nxt = pieces[i + 1][0] if i + 1 < len(pieces) else n          # where the next piece starts
+        prv_end = pieces[i - 1][1] if i > 0 else 0                    # where the previous piece ends
+        for key in keys:
+            v = np.asarray(o[key])
+            if key in POSITIONS:
+                w = np.ones(e - s)
+                if i > 0:                                             # fade in over the overlap with the previous
+                    ov = prv_end - s
+                    w[:ov] = np.linspace(0, 1, ov + 2)[1:-1]
+                if i + 1 < len(pieces):                               # fade out over the overlap with the next
+                    ov = e - nxt
+                    w[e - s - ov:] = np.minimum(w[e - s - ov:], np.linspace(1, 0, ov + 2)[1:-1])
+                full[key][s:e] += v * w.reshape((-1,) + (1,) * (v.ndim - 1))
+            else:                                                     # angles etc.: hard switch mid-overlap
+                a = s if i == 0 else (s + prv_end) // 2
+                b = e if i + 1 == len(pieces) else (nxt + e) // 2
+                full[key][a:b] = v[a - s:b - s]
+    out.update(full)
+    out["refine_log"] = dict(pieces[0][2].get("refine_log", {}), pieces=len(pieces), chunk=chunk, overlap=overlap)
+    if log:
+        print(f"      refine done in {len(pieces)} pieces of {chunk} frames")
+    return out

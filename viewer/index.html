@@ -768,13 +768,15 @@ function loop(){
   controls.update(); renderer.render(scene, camera);
 }
 const list = window.__INLINE__ ? Object.keys(window.__INLINE__.clips) : await (await fetch('data/index.json')).json();
-$('#clip').innerHTML = list.map(n=>`<option>${n}</option>`).join('');
+const items = list.map(n => typeof n === 'string' ? { id: n, title: n } : n);       // [{id, title}] (old: [id])
+$('#clip').innerHTML = items.map(n => `<option value="${n.id}">${n.title}</option>`).join('');
 $('#clip').onchange = e => loadClip(e.target.value);
 const q = new URLSearchParams(location.search);
 resize(); loop(); legend();
 LANDMARKS = window.__INLINE__?.landmarks ?? await fetch('../sport_packs/_body/landmarks.json').then(r => r.json()).catch(() => null);
 await loadEnvironment(q.get('sport') || 'boxing');
-const first = (q.get('clip') && list.includes(q.get('clip'))) ? q.get('clip') : list.filter(n => !/preview/.test(n)).slice(-1)[0] || list[0];
+const ids = items.map(n => n.id);
+const first = (q.get('clip') && ids.includes(q.get('clip'))) ? q.get('clip') : ids.slice(-1)[0];
 $('#clip').value = first;
 await loadClip(first);
 window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }; window.__trail = m => { D.trails = m === 'off' ? {} : m === 'feet' ? { ankle:1, heel:1, toe:1 } : m === 'all' ? Object.fromEntries(Object.keys(TPARTS).map(k => [k, 1])) : { fist:1 }; legend(); seek(t); };
