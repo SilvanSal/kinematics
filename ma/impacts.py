@@ -83,6 +83,9 @@ def detect(A, B, names, fps, fa_frames, fb_frames, kp2dA=None, kp2dB=None):
         touch = best <= CONTACT_CM
         c2 = contact_2d(kp2dA, kp2dB, fa_frames, fb_frames, side) if kp2dA is not None else {}
         on_head_2d = np.array([c2.get(int(f), 9.0) <= 0.0 for f in com])
+        # deep overlap (> 6 cm inside the other body) is a reconstruction error, not a contact - unless the
+        # picture itself shows the glove on the head
+        touch = touch & (best >= -6.0)
         tgt = np.where(on_head_2d & ~touch, "head", tgt)
         best = np.where(on_head_2d & ~touch, 0.0, best)
         touch = touch | on_head_2d
@@ -112,8 +115,11 @@ def detect(A, B, names, fps, fa_frames, fb_frames, kp2dA=None, kp2dB=None):
             jolt = float(turn[a:b].max() / max(np.median(before) if len(before) else 30.0, 30.0)) if b > a else 0.0
             # the target's reaction anywhere in the 0.3 s after (a knockout reaction can lag the contact)
             # either signal clearly, or both moderately (a knockout punch often gives 9 cm + 2.5x)
-            landed = (shift >= 10.0 or jolt >= 3.0 or shift / 10.0 + jolt / 3.0 >= 1.5
-                      or (tgt[k] == "torso" and best[k] <= 0.0))
+            if PUNCH_SPEED <= 0:          # slow motion / unknown time base: speeds and turn ratios are unreliable
+                landed = shift >= 7.0 and jolt >= 3.0
+            else:
+                landed = (shift >= 10.0 or jolt >= 3.0 or shift / 10.0 + jolt / 3.0 >= 1.5
+                          or (tgt[k] == "torso" and -4.0 <= best[k] <= 0.0))
             hits.append(dict(frame=int(com[k]), t=round(com[k] / fps, 2), hand=side, target=str(tgt[k]),
                              gap_cm=round(float(best[k]), 1), glove_speed=round(approach, 1),
                              head_shift_cm=round(shift, 1), head_jolt=round(jolt, 1),
