@@ -113,6 +113,12 @@ OFF (flags at the top of `ma/cli.py`), each because it made the video match or t
 - `JOINT_FIT` (whole clip): hard foot rules made bodies wobble ("jelly fish"); no-overlap-only took 18 min / full GPU.
 - `APPLY_GVHMR_PATH`: GVHMR's path pulled bodies 60-120 px off the video (GVHMR installed, unused).
 - Optimiser foot lock (`FOOT_LOCK_IN_OPTIMISER`): same wobble problem.
+Update (later that night): ring SIZE is estimated from the fighters' known heights (mean size factor -> 1; Tyson
+clip x1.034 -> canvas 7.55 m), viewer scales its ring model (`ring_scale`). Local no-overlap fit
+(`jointfit.fit_local`, `match_current=True`) now runs LAST, after feet snap + smoothing, starting from the current
+state: Tyson overlaps 104 -> 0 in ~100 s, video match unchanged. Hits: combined head reaction rule
+(shift/10 cm + turn/3x >= 1.5) keeps the knockout punch (6.52 s); slow-motion clips (time base not realtime) skip
+the glove-speed rule. Optimiser in 200-frame pieces (`refine_chunked`): the 40 s Ali-Frazier clip ran on 8 GB.
 Known open: standing-foot slide ~0.9/1.4 m/s (SAM leg jitter), Tyson 37 % "outside the ropes" in the Corona corner
 (ring edge there 20-40 cm off), hit thresholds provisional (too many for the opponent in clinches), track lost when a
 fighter lies on the canvas, whole-body face keypoints (chin/jaw) not added yet.
