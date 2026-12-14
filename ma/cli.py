@@ -346,7 +346,10 @@ def main():
         del est_ik
         if cam_ is not None and len(roles) == 2:
             from . import chaincheck as CC
-            CC.report("leg IK (last step)", sk, list(roles), cam_, tracks, fps)
+            chain_ = CC.report("leg IK (last step)", sk, list(roles), cam_, tracks, fps)
+            (out / "chain.json").write_text(json.dumps({(roles.get(k_, k_) if k_ != "_overlap" else k_): v_
+                                                        for k_, v_ in chain_.items()}, indent=1, default=float),
+                                            encoding="utf-8")       # final geometry numbers for ma/bench.py
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
     # ---- every measurement below runs on motion resampled to REAL time along the speed curve (slow motion):

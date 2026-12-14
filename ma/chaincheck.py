@@ -87,11 +87,21 @@ def report(stage, sk, tids, cam, tracks, fps, log=True):
         out[t] = dict(video_px=reproj(s, cam, tracks, t, s.get("lens_k", 1.0)), slide=slide(s, fps, K),
                       flying=flying(s, K), outside=outside(s, K))
     ov = overlap(sk, tids, K)
+    for t in tids:                    # below the floor (any body point) and head jitter, for the benchmark
+        k = np.asarray(sk[t]["kp3d"])[:, :70]
+        low = k[:, :, 1].min(1)
+        out[t]["below_floor_share"] = float(np.mean(low < -0.01))
+        out[t]["below_floor_max_cm"] = float(max(0.0, -low.min()) * 100)
+        h = (k[:, K["l_ear"]] + k[:, K["r_ear"]]) / 2
+        out[t]["head_jitter"] = float(np.median(np.linalg.norm(h[2:] - 2 * h[1:-1] + h[:-2], axis=1)) * fps * fps) \
+            if len(h) > 2 else float("nan")
+    if ov:
+        out["_overlap"] = list(ov)
     if log:
         print(f"      chain check after {stage:<22}: " + " | ".join(
             f"{t}: video {v['video_px']:.0f} px, slide {v['slide']:.2f} m/s"
             + ("" if np.isnan(v["flying"]) else f", planted foot in the air {v['flying']:.0%}, outside ropes {v['outside']:.0%}")
-            for t, v in out.items())
+            for t, v in out.items() if t != "_overlap")
               + (f" | overlap {ov[0]}/{ov[1]} frames" if ov else ""))
     return out
 

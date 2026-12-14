@@ -83,14 +83,16 @@ def _ffmpeg_dir():
 def _run(jid, args, stage):
     """Run the pipeline CLI, stream its output into the job log and a short progress line."""
     _update(jid, stage=stage)
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")   # progress line by line, not at the end
     proc = subprocess.Popen([PY, "-m", "ma.cli", *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace")
+                            text=True, encoding="utf-8", errors="replace", env=env)
     tail = []                                   # last lines, so a crash shows its full traceback in the log
     for line in proc.stdout:
         tail = (tail + [line])[-40:]
         if any(k in line for k in ("[1/6]", "[2/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]", "refine it", "SAM 3D Body: frame",
                                    "refine piece", "refine done", "ring:", "local no-overlap", "chain check", "HIT ",
-                                   "KNOCKDOWN", "hidden frames", "continued by track",
+                                   "KNOCKDOWN", "hidden frames", "continued by track", "time base", "speed curve", "AI check", "leg IK",
+                                   "body build", "LLM", "llm",
                                    "QA ", "calibration", "foot contact", "analytics", "fighter:", "select-only",
                                    "Error", "Traceback")):
             _log(jid, line)
