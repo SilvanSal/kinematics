@@ -87,6 +87,10 @@ def _to_m(val):
     if not val:
         return None
     v = val.replace("&nbsp;", " ")
+    # fractions: "11+1/2", "11 1/2", "11½" -> 11.5 (Frazier: "5 ft 11+1/2 in" was read as "2 in")
+    v = v.replace("½", ".5").replace("¼", ".25").replace("¾", ".75")
+    v = re.sub(r"(\d+)\s*[+ ]\s*(\d+)\s*/\s*(\d+)", lambda m: str(int(m.group(1)) + int(m.group(2)) / int(m.group(3))), v)
+    v = re.sub(r"(\d+)\.5\.5", r"\1.5", v)
     m = re.search(r"\{\{\s*height\s*\|([^}]*)\}\}", v, re.I)
     if m:
         p = dict(re.findall(r"(\w+)\s*=\s*([\d.]+)", m.group(1)))
@@ -107,7 +111,7 @@ def _to_m(val):
     m = re.search(r"([\d.]+)\s*cm", v)
     if m:
         return float(m.group(1)) / 100
-    m = re.search(r"(\d+)\s*ft\s*(\d+(?:\.\d+)?)?\s*in?", v)
+    m = re.search(r"(\d+)\s*ft\s*(\d+(?:\.\d+)?)?\s*(?:in)?", v)
     if m:
         return (int(m.group(1)) * 12 + float(m.group(2) or 0)) * 0.0254
     m = re.search(r"([\d.]+)\s*in", v)

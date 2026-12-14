@@ -90,7 +90,7 @@ def main():
         tracks = track.track_people(vp, vi["n_frames"], model_name=str(ROOT / "models" / "yolo11m-pose.pt"))
         cache.write_bytes(pickle.dumps(tracks))
     order = track.rank_tracks(tracks, vi["n_frames"])
-    track.selection_image(vp, tracks, out / "1_select_person.jpg", order)
+    sel_images = track.selection_image(vp, tracks, out / "1_select_person.jpg", order, n_frames=vi["n_frames"])
     print(f"[3/6] {len(tracks)} people tracked -> {out / '1_select_person.jpg'}")
 
     if args.select_only:
@@ -101,7 +101,7 @@ def main():
             people_.append(dict(number=rank + 1, frames=int(len(tr_["frames"])),
                                 coverage=round(len(tr_["frames"]) / max(vi["n_frames"], 1), 2),
                                 mean_height_px=int(np.median(b_[:, 3] - b_[:, 1]))))
-        (out / "selection.json").write_text(json.dumps(dict(image="1_select_person.jpg", people=people_, fps=fps,
+        (out / "selection.json").write_text(json.dumps(dict(image="1_select_person.jpg", images=sel_images, people=people_, fps=fps,
                                                             width=vi["width"], height=vi["height"],
                                                             shots=len(shots)), indent=1), encoding="utf-8")
         print(f"      select-only: {len(people_)} candidates -> {out / 'selection.json'}")

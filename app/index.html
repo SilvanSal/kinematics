@@ -93,7 +93,12 @@ function jobCard(j){
   if (j.stage === 'needs_selection' && j.selection){
     const ppl = j.selection.people;
     pick = `<div style="margin-top:10px"><div class="muted">Who is who? The numbers are drawn on the image.</div>
-      <div class="pick"><img src="/out/${j.clip}/1_select_person.jpg?${j.updated}"></div>
+      <div class="pick"><img id="pickimg_${j.id}" src="/out/${j.clip}/${(j.selection.images || [{ image: '1_select_person.jpg' }])[0].image}?${j.updated}"></div>
+      ${(j.selection.images || []).length > 1 ? `<div class="row" style="margin-top:6px;gap:4px;flex-wrap:wrap">
+        <span class="muted">Other moments of the clip (same numbers):</span>
+        ${j.selection.images.map((im, k) => `<img src="/out/${j.clip}/${im.image}?${j.updated}" title="frame ${im.frame}"
+          style="width:110px;border-radius:4px;cursor:pointer;border:2px solid ${k === 0 ? 'var(--accent)' : 'transparent'}"
+          onclick="showPick('${j.id}', this, '/out/${j.clip}/${im.image}?${j.updated}')">`).join('')}</div>` : ''}
       <div class="row" style="margin-top:8px"><span>Athlete:</span>${ppl.map(p => `<label style="margin:0;color:var(--text)"><input type="radio" name="a_${j.id}" value="${p.number}" ${p.number === 1 ? 'checked' : ''}> ${p.number}</label>`).join('')}</div>
       <div class="row" style="margin-top:4px"><span>Opponent:</span><label style="margin:0;color:var(--text)"><input type="radio" name="o_${j.id}" value="" checked> none</label>${ppl.map(p => `<label style="margin:0;color:var(--text)"><input type="radio" name="o_${j.id}" value="${p.number}"> ${p.number}</label>`).join('')}</div>
       <button class="primary" style="margin-top:8px" onclick="pick('${j.id}')">Start analysis</button></div>`;
@@ -107,6 +112,10 @@ function jobCard(j){
     ${fighters}${pick}<pre id="log_${j.id}" style="display:${openLogs.has(j.id) ? '' : 'none'}"></pre></div>`;
 }
 
+window.showPick = (id, thumb, src) => {
+  document.getElementById('pickimg_' + id).src = src;
+  thumb.parentElement.querySelectorAll('img').forEach(x => x.style.borderColor = x === thumb ? 'var(--accent)' : 'transparent');
+};
 window.pick = async id => {
   const a = document.querySelector(`input[name=a_${id}]:checked`).value, o = document.querySelector(`input[name=o_${id}]:checked`).value;
   await fetch(`/api/jobs/${id}/select`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ athlete: +a, opponent: o ? +o : null }) });

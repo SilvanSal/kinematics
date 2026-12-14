@@ -44,21 +44,12 @@ def rank_tracks(tracks, n_frames):
 COLORS = [(0, 170, 255), (255, 120, 0), (80, 200, 80), (200, 80, 200), (60, 60, 230), (200, 200, 0)]
 
 
-def selection_image(video_path, tracks, out_path, order=None):
-    """Frame where the most tracks are visible, with big numbered boxes: the 'pick a person' screen."""
-    counts = defaultdict(int)
-    for t in tracks.values():
-        for f in t["frames"]:
-            counts[int(f)] += 1
-    best = max(counts, key=lambda f: (counts[f], -f)) if counts else 0
-    cap = cv2.VideoCapture(str(video_path))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, best)
-    ok, img = cap.read()
-    cap.release()
-    order = order or list(tracks)
-    for rank, tid in enumerate(order):
+def _draw_numbers(img, tracks, order, frame, top=8):
+    fs_b = img.shape[1] / 1600
+    bh = int(60 * fs_b * 1.6)                                    # banner height: numbers go below it
+    for rank, tid in enumerate(order[:top]):
         t = tracks[tid]
-        idx = np.where(t["frames"] == best)[0]
+        idx = np.where(t["frames"] == frame)[0]
         if not len(idx):
             continue
         x1, y1, x2, y2 = t["boxes"][idx[0]].astype(int)
@@ -68,14 +59,64 @@ def selection_image(video_path, tracks, out_path, order=None):
         label = f" {rank + 1} "
         fs = img.shape[1] / 900
         (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, fs, th + 1)
-        cv2.rectangle(img, (x1, y1), (x1 + w, y1 + h + 14), c, -1)
-        cv2.putText(img, label, (x1, y1 + h + 6), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), th + 1)
-    banner = "Who should be analysed?  Click / type the number  (athlete, then opponent)"
+        ly = max(y1, bh + 4)
+        cv2.rectangle(img, (x1, ly), (x1 + w, ly + h + 14), c, -1)
+        cv2.putText(img, label, (x1, ly + h + 6), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), th + 1)
+    banner = f"Who should be analysed? (athlete, then opponent)   frame {frame}"
     fs = img.shape[1] / 1600
     cv2.rectangle(img, (0, 0), (img.shape[1], int(60 * fs * 1.6)), (25, 25, 25), -1)
     cv2.putText(img, banner, (20, int(42 * fs * 1.4)), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), 2)
-    cv2.imwrite(str(out_path), img)
-    return best
+    return img
+
+
+def selection_frames(tracks, order, n_frames, n=6, top=8):
+    """Frames to choose the people from: in each of n equal parts of the clip, the frame where the main
+    candidates (the `top` ranked people) are biggest and most of them visible - never a crowd shot."""
+    order = (order or list(tracks))[:top]
+    score = defaultdict(float)
+    for tid in order:
+        t = tracks[tid]
+        hgt = t["boxes"][:, 3] - t["boxes"][:, 1]
+        for f, h in zip(t["frames"], hgt):
+            score[int(f)] += float(h)
+    if not score:
+        return [0]
+    out = []
+    edges = np.linspace(0, n_frames, n + 1)
+    for a, b in zip(edges[:-1], edges[1:]):
+        cand = [f for f in score if a <= f < b]
+        if cand:
+            out.append(max(cand, key=lambda f: score[f]))
+    return out or [max(score, key=score.get)]
+
+
+def selection_image(video_path, tracks, out_path, order=None, n_frames=None, n=6):
+    """The 'pick a person' screen: several frames spread over the clip (numbers identical on all of them).
+    Writes out_path (the best frame) and out_path stem + _1.._n; returns the list of image names."""
+    from pathlib import Path
+    out_path = Path(out_path)
+    order = order or list(tracks)
+    n_frames = n_frames or (max(int(t["frames"].max()) for t in tracks.values()) + 1 if tracks else 1)
+    frames = selection_frames(tracks, order, n_frames, n)
+    cap = cv2.VideoCapture(str(video_path))
+    names = []
+    best_score, best_img = -1, None
+    for k, f in enumerate(frames, 1):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+        ok, img = cap.read()
+        if not ok:
+            continue
+        img = _draw_numbers(img, tracks, order, f)
+        name = f"{out_path.stem}_{k}.jpg"
+        cv2.imwrite(str(out_path.with_name(name)), img)
+        names.append(dict(image=name, frame=int(f)))
+        present = sum(1 for tid in order[:2] if f in set(map(int, tracks[tid]["frames"])))
+        if present > best_score:
+            best_score, best_img = present, img
+    cap.release()
+    if best_img is not None:
+        cv2.imwrite(str(out_path), best_img)
+    return names
 
 
 def _trunks(video, frames, kps, n=6):
