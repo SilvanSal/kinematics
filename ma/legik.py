@@ -31,6 +31,49 @@ def _similarity(A, B):
     return s, R, mb - s * R @ ma
 
 
+HIP = {"l": 2, "r": 18}
+KNEE = {"l": 3, "r": 19}
+LEG_CAPS = [("l", "hip", "knee", 0.08), ("l", "knee", "ankle", 0.055), ("r", "hip", "knee", 0.08),
+            ("r", "knee", "ankle", 0.055)]          # same radii as ma/collide.py (thigh, shin)
+W_OVERLAP = 300.0                                   # leg volumes inside the other fighter: strongly penalised
+TOL = 0.01
+
+
+def _seg_dist_t(a0, a1, b0, b1):
+    """torch: closest distance between segments (broadcast over leading dims)."""
+    import torch
+    d1, d2, r = a1 - a0, b1 - b0, a0 - b0
+    a = (d1 * d1).sum(-1); e = (d2 * d2).sum(-1); f = (d2 * r).sum(-1)
+    c = (d1 * r).sum(-1); b = (d1 * d2).sum(-1)
+    den = a * e - b * b
+    sp = torch.where(den > 1e-9, ((b * f - c * e) / den.clamp_min(1e-9)).clamp(0, 1), torch.zeros_like(den))
+    t = torch.where(e > 1e-9, (b * sp + f) / e.clamp_min(1e-9), torch.zeros_like(e))
+    s0 = torch.where(a > 1e-9, (-c / a.clamp_min(1e-9)).clamp(0, 1), torch.zeros_like(a))
+    s1 = torch.where(a > 1e-9, ((b - c) / a.clamp_min(1e-9)).clamp(0, 1), torch.zeros_like(a))
+    sp = torch.where(t < 0, s0, torch.where(t > 1, s1, sp))
+    t = t.clamp(0, 1)
+    return ((a0 + d1 * sp[..., None]) - (b0 + d2 * t[..., None])).norm(dim=-1)
+
+
+def other_capsules(s_other, frames):
+    """The other fighter's capsules (world) for the given video frames: (N, C, 2, 3), radii (C,), valid (N,)."""
+    from . import collide
+    from .pose3d_sam import K
+    fo = {int(f): i for i, f in enumerate(s_other["frames"])}
+    P = collide.points(np.asarray(s_other["kp3d"]), K)
+    C = len(collide.CAPSULES)
+    out = np.zeros((len(frames), C, 2, 3))
+    ok = np.zeros(len(frames), bool)
+    for i, f in enumerate(frames):
+        j = fo.get(int(f))
+        if j is None:
+            continue
+        ok[i] = True
+        for c, (_, a, b, _) in enumerate(collide.CAPSULES):
+            out[i, c, 0], out[i, c, 1] = P[a][j], P[b][j]
+    return out, np.array([c[3] for c in collide.CAPSULES]), ok
+
+
 def _attach(X, W):
     """Leg joint (index into the 127) nearest to each point over the clip (world arrays)."""
     leg = np.array(list(LEG_JOINTS))
@@ -56,7 +99,8 @@ def foot_targets(s, fps, smooth_s=0.1, max_down=0.12, max_up=0.30):
     return out
 
 
-def solve(s, est, fps, iters=200, chunk=300, log=True, name=""):
+def solve(s, est, fps, iters=200, chunk=300, log=True, name="", other=None):
+    """other: the other fighter's sk dict (held fixed): this fighter's thighs / shins may not enter his volumes."""
     import torch
     n = len(s["kp3d"])
     if "mhr_params" not in s or "joints" not in s or len(s["mhr_params"]) != n or np.asarray(s["joints"]).shape[1] != 127:
@@ -78,6 +122,8 @@ def solve(s, est, fps, iters=200, chunk=300, log=True, name=""):
     soles = [K[f"{q}_{p}"] for q in "lr" for p in ("heel", "big_toe", "small_toe")]
     sole_side = [0, 0, 0, 1, 1, 1]
     att = _attach(np.asarray(s["kp3d"])[:, soles], W)            # leg joint carrying each sole point
+    if other is not None:
+        oc_w, oc_r, oc_ok = other_capsules(other, s["frames"])
     new_mp = mp0.copy()
     sims = []
     res_before, res_after = [], []
@@ -106,6 +152,20 @@ def solve(s, est, fps, iters=200, chunk=300, log=True, name=""):
         tgt_s_t = torch.as_tensor(tgt_s, dtype=torch.float32, device=dev)
         loc_t = torch.as_tensor(loc, dtype=torch.float32, device=dev)
         att_t = torch.as_tensor(att, device=dev)
+        if other is not None:      # the other fighter's capsules in this fighter's model space (per frame)
+            ocm = np.zeros((b - a,) + oc_w.shape[1:])
+            orad = np.zeros((b - a, len(oc_r)))
+            for i in range(b - a):
+                sc_, R_, t_ = sim[i]
+                ocm[i] = np.einsum("ji,cpj->cpi", R_, oc_w[a + i] - t_) / sc_
+                orad[i] = oc_r / sc_
+            ocm_t = torch.as_tensor(ocm, dtype=torch.float32, device=dev)
+            orad_t = torch.as_tensor(orad, dtype=torch.float32, device=dev)
+            ook_t = torch.as_tensor(oc_ok[a:b], dtype=torch.float32, device=dev)
+            jid = {"hip": HIP, "knee": KNEE, "ankle": ANKLE}
+            cap_a = torch.as_tensor([jid[p0][q] for q, p0, p1, r in LEG_CAPS], device=dev)
+            cap_b = torch.as_tensor([jid[p1][q] for q, p0, p1, r in LEG_CAPS], device=dev)
+            cap_r = torch.as_tensor([r for *_, r in LEG_CAPS], dtype=torch.float32, device=dev)
         idx = [ANKLE["l"], ANKLE["r"]]
         delta = torch.zeros((b - a, len(LEG_PARAMS)), device=dev, requires_grad=True)
         opt = torch.optim.Adam([delta], lr=0.03)
@@ -117,6 +177,11 @@ def solve(s, est, fps, iters=200, chunk=300, log=True, name=""):
             P = torch.einsum("npij,npj->npi", roma.unitquat_to_rotmat(Jq[:, att_t]), loc_t) + J[:, att_t]
             err = torch.cat([((J[:, idx] - tgt_j_t) ** 2).sum(-1), ((P - tgt_s_t) ** 2).sum(-1)], 1)
             loss = err.sum() + 1e-3 * (delta ** 2).sum() + TSMOOTH * ((delta[1:] - delta[:-1]) ** 2).sum()
+            if other is not None:
+                A0, A1 = J[:, cap_a][:, :, None], J[:, cap_b][:, :, None]          # (n, 4, 1, 3)
+                d_ = _seg_dist_t(A0, A1, ocm_t[:, None, :, 0], ocm_t[:, None, :, 1])   # (n, 4, C)
+                pen = torch.relu(cap_r[None, :, None] + orad_t[:, None, :] + TOL - d_)
+                loss = loss + W_OVERLAP * (pen ** 2 * ook_t[:, None, None]).sum()
             opt.zero_grad()
             loss.backward()
             opt.step()

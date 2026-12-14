@@ -332,7 +332,8 @@ def main():
             sk[tid]["mhr_params"] = _VD2.smooth_pose_params(sk[tid]["mhr_params"], fps_phys)
             _RG2.no_sink(sk[tid], fps_phys, name=role)      # a knee / hip / hand below the canvas: lift (going down)
             est_ik = est_ik or _ps2.load()
-            LIK.solve(sk[tid], est_ik, fps_phys, name=role)
+            oth = [t_ for t_ in roles if t_ != tid]      # the other fighter (already solved, or as is): no overlap
+            LIK.solve(sk[tid], est_ik, fps_phys, name=role, other=sk[oth[0]] if oth else None)
         del est_ik
         if cam_ is not None and len(roles) == 2:
             from . import chaincheck as CC

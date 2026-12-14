@@ -157,7 +157,9 @@ GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALL
   temporal steadiness TSMOOTH 0.3; out of reach -> small rigid lift (never below). Mesh, joints, stick figure,
   camera arrays all updated. Tyson: video 28/36 -> 29/36 px, planted foot in the air 58/43 -> 41/24 %, slide
   unchanged, overlap 0. Ali-Frazier: video 16/11 -> 20/12 px (rigid lift was 51/55), in the air 54/40 -> 38/30 %,
-  overlap 5 -> 43 frames (no-overlap pass after the IK: open). Slide
+  overlap 5 -> 43 frames -> fixed in the IK itself: thighs/shins may not enter the other fighter's capsules (same
+  capsules as collide.py, penalty W_OVERLAP 300, TOL 1 cm; fighter A solved with B fixed, then B with A's result):
+  43 -> 13 frames, the rest gloves on arms (blocking contact in clinches), feet/video unchanged. Slide
   unchanged, overlap 0. 3D body rotations smoothed before the IK (not at export). `MA_DUMP_IK=<file>` saves the state
   before the IK for quick iteration.
 - Slow-motion factor by hand: user says Ali-Frazier is clearly faster than the measured x2.3 (wrist-speed estimate
