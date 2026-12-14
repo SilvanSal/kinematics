@@ -18,3 +18,4 @@ viewer/data/
 screens/*.mp4
 research/transcripts/
 archive/
+data/jobs.json

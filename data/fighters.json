@@ -49,5 +49,56 @@
   "stance": null,
   "nickname": "Manny",
   "source": "https://en.wikipedia.org/wiki/Emanuel_Steward"
+ },
+ "peter mcneeley": {
+  "name": "Peter McNeeley",
+  "height_m": 1.88,
+  "reach_m": 1.956,
+  "stance": "orthodox",
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Peter_McNeeley",
+  "ape_index": 1.04
+ },
+ "muhammad ali": {
+  "name": "Muhammad Ali",
+  "height_m": 1.905,
+  "reach_m": 1.981,
+  "stance": "orthodox",
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Muhammad_Ali",
+  "ape_index": 1.04
+ },
+ "the boxer": {
+  "name": "The Boxer",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/The_Boxer"
+ },
+ "joe frazier": {
+  "name": "Joe Frazier",
+  "height_m": 1.816,
+  "reach_m": 1.867,
+  "stance": "orthodox",
+  "nickname": "Smokin' Joe",
+  "source": "https://en.wikipedia.org/wiki/Joe_Frazier",
+  "ape_index": 1.028
+ },
+ "eddie futch": {
+  "name": "Eddie Futch",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Eddie_Futch"
+ },
+ "angelo dundee": {
+  "name": "Angelo Dundee",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "source": "https://en.wikipedia.org/wiki/Angelo_Dundee"
  }
 }

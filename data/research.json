@@ -133,7 +133,7 @@
    "head movement / defence": {
     "mentions": 1,
     "evidence": [
-     "D'Amato was briefly assisted by Teddy Atlas, and later Kevin Rooney, a prot\u00e9g\u00e9 of D'Amato, who emphasized elusive movement."
+     "D'Amato was briefly assisted by Teddy Atlas, and later Kevin Rooney, a protégé of D'Amato, who emphasized elusive movement."
     ]
    }
   },
@@ -153,5 +153,195 @@
   "trainers": [],
   "styles": {},
   "source": "https://en.wikipedia.org/wiki/Kevin_Rooney"
+ },
+ "peter mcneeley": {
+  "name": "Peter McNeeley",
+  "discipline": "boxing",
+  "height_m": 1.88,
+  "reach_m": 1.956,
+  "stance": "orthodox",
+  "nickname": null,
+  "division": "Heavyweight",
+  "nationality": null,
+  "born": "df=yes|1968|10|6}}",
+  "record": null,
+  "trainers": [],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/Peter_McNeeley",
+  "record_parts": {
+   "wins": "47",
+   "losses": "7",
+   "KO": "36"
+  },
+  "lineage": []
+ },
+ "fred stoner": {
+  "name": "The Boxer",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "division": null,
+  "nationality": null,
+  "born": null,
+  "record": null,
+  "trainers": [],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/The_Boxer"
+ },
+ "muhammad ali": {
+  "name": "Muhammad Ali",
+  "discipline": "boxing",
+  "height_m": 1.905,
+  "reach_m": 1.981,
+  "stance": "orthodox",
+  "nickname": null,
+  "division": "Heavyweight",
+  "nationality": null,
+  "born": "1942|1|17}}",
+  "record": null,
+  "trainers": [
+   "Fred Stoner",
+   "Angelo Dundee"
+  ],
+  "styles": {
+   "counter-puncher": {
+    "mentions": 2,
+    "evidence": [
+     "Then, beginning in the second round, and to the consternation of his corner, Ali retreated to the ropes and invited Foreman to hit him while covering up, clinching and counterpunching, all while verbally taunting Foreman",
+     "During this part of the bout Ali did some effective counterpunching, but for the most part absorbed punishment from a relentlessly attacking Frazier."
+    ]
+   },
+   "footwork / movement": {
+    "mentions": 2,
+    "evidence": [
+     "As a boxer, Ali was known for his unorthodox movement, footwork, head movement, and rope-a-dope technique, among others.",
+     "On June 6, 2019, the airport unveiled its new logo, featuring \"Ali's silhouette, arms up and victorious, against the background of a butterfly.\"\n\n\n=== Around the US and world ===\nMartial artist and actor Bruce Lee was in"
+    ]
+   },
+   "head movement / defence": {
+    "mentions": 1,
+    "evidence": [
+     "As a boxer, Ali was known for his unorthodox movement, footwork, head movement, and rope-a-dope technique, among others."
+    ]
+   }
+  },
+  "source": "https://en.wikipedia.org/wiki/Muhammad_Ali",
+  "record_parts": {
+   "wins": "56",
+   "losses": "5",
+   "KO": "37"
+  },
+  "lineage": [
+   {
+    "trainer": "Fred Stoner",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/The_Boxer"
+   },
+   {
+    "trainer": "Angelo Dundee",
+    "their_trainers": [],
+    "source": null
+   }
+  ]
+ },
+ "eddie futch": {
+  "name": "Eddie Futch",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "division": "| sport          = Boxing",
+  "nationality": "| birth_date      =",
+  "born": "1911|08|09|mf=y}}",
+  "record": null,
+  "trainers": [],
+  "styles": {
+   "swarmer / pressure fighter": {
+    "mentions": 1,
+    "evidence": [
+     "Although a pressure fighter, Norton had a good jab."
+    ]
+   },
+   "head movement / defence": {
+    "mentions": 1,
+    "evidence": [
+     "This also took advantage of Frazier's lack of size to make him an elusive target."
+    ]
+   }
+  },
+  "source": "https://en.wikipedia.org/wiki/Eddie_Futch"
+ },
+ "angelo dundee": {
+  "name": "Angelo Dundee",
+  "discipline": "boxing",
+  "height_m": null,
+  "reach_m": null,
+  "stance": null,
+  "nickname": null,
+  "division": null,
+  "nationality": null,
+  "born": "1921|8|30}}",
+  "record": null,
+  "trainers": [],
+  "styles": {},
+  "source": "https://en.wikipedia.org/wiki/Angelo_Dundee"
+ },
+ "joe frazier": {
+  "name": "Joe Frazier",
+  "discipline": "boxing",
+  "height_m": 0.051,
+  "reach_m": 0.051,
+  "stance": "orthodox",
+  "nickname": "Smokin' Joe",
+  "division": "Heavyweight",
+  "nationality": null,
+  "born": "1944|1|12}}",
+  "record": null,
+  "trainers": [
+   "Eddie Futch",
+   "Angelo Dundee"
+  ],
+  "styles": {
+   "philly shell / shoulder roll": {
+    "mentions": 1,
+    "evidence": [
+     "Frazier was able to seamlessly transition between different guards, but often used crab style guards both on the outside and inside."
+    ]
+   },
+   "counter-puncher": {
+    "mentions": 1,
+    "evidence": [
+     "Frazier showed he could do a lot more than just slug by using his newly honed defensive skills to slip, bob, and weave a barrage of punches from Quarry despite Quarry's reputation as an excellent counter-punching heavywe"
+    ]
+   },
+   "head movement / defence": {
+    "mentions": 1,
+    "evidence": [
+     "Frazier showed he could do a lot more than just slug by using his newly honed defensive skills to slip, bob, and weave a barrage of punches from Quarry despite Quarry's reputation as an excellent counter-punching heavywe"
+    ]
+   }
+  },
+  "source": "https://en.wikipedia.org/wiki/Joe_Frazier",
+  "record_parts": {
+   "wins": "32",
+   "losses": "4",
+   "draws": "1",
+   "KO": "27"
+  },
+  "lineage": [
+   {
+    "trainer": "Eddie Futch",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/Eddie_Futch"
+   },
+   {
+    "trainer": "Angelo Dundee",
+    "their_trainers": [],
+    "source": "https://en.wikipedia.org/wiki/Angelo_Dundee"
+   }
+  ]
  }
 }
