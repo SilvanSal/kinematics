@@ -89,6 +89,8 @@ def _run(jid, args, stage):
     for line in proc.stdout:
         tail = (tail + [line])[-40:]
         if any(k in line for k in ("[1/6]", "[2/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]", "refine it", "SAM 3D Body: frame",
+                                   "refine piece", "refine done", "ring:", "local no-overlap", "chain check", "HIT ",
+                                   "KNOCKDOWN", "hidden frames", "continued by track",
                                    "QA ", "calibration", "foot contact", "analytics", "fighter:", "select-only",
                                    "Error", "Traceback")):
             _log(jid, line)
