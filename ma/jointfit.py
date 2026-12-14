@@ -246,3 +246,97 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             s["joint_fit"] = dict(seconds=round(time.time() - t0, 1), history=hist)
     if log:
         print(f"      joint fit of {len(tids)} fighters done in {time.time() - t0:.0f}s")
+
+
+# ---------------------------------------------------------------------------------------------- local version
+PER_FRAME_KEYS = ("frames", "kp3d", "xyz", "joints", "markers", "kp3d_cam", "joints_cam", "markers_cam", "mhr_params",
+                  "cam_t", "focal", "occluded", "contacts", "kp2d")
+FIT_KEYS = ("global_rot", "body_pose", "hand_pose", "cam_t")
+
+
+def _windows(sk, tids, fps, pad_s=0.3, tol=0.02):
+    """Common-frame windows (video frame numbers) around the moments where the two bodies overlap."""
+    from . import collide
+    from .pose3d_sam import K
+    a, b = tids
+    fa = {int(f): i for i, f in enumerate(sk[a]["frames"])}
+    fb = {int(f): i for i, f in enumerate(sk[b]["frames"])}
+    com = sorted(set(fa) & set(fb))
+    if not com:
+        return []
+    pen, _ = collide.penetration(collide.points(sk[a]["kp3d"][[fa[f] for f in com]], K),
+                                 collide.points(sk[b]["kp3d"][[fb[f] for f in com]], K))
+    bad = np.flatnonzero(pen > tol)
+    if not len(bad):
+        return []
+    pad = int(pad_s * fps)
+    out, cur = [], None
+    for i in bad:
+        lo, hi = max(0, i - pad), min(len(com) - 1, i + pad)
+        if cur and lo <= cur[1] + 1:
+            cur[1] = max(cur[1], hi)
+        else:
+            if cur:
+                out.append(cur)
+            cur = [lo, hi]
+    out.append(cur)
+    return [(com[lo], com[hi]) for lo, hi in out]
+
+
+def _slice(s, idx):
+    sub = {}
+    n = len(s["frames"])
+    for k, v in s.items():
+        if k in PER_FRAME_KEYS and v is not None and hasattr(v, "__len__") and len(v) == n:
+            sub[k] = np.asarray(v)[idx]
+        elif k == "fit":
+            sub[k] = {kk: (np.asarray(vv)[idx] if kk in FIT_KEYS else vv) for kk, vv in v.items()}
+        else:
+            sub[k] = v
+    return sub
+
+
+def fit_local(sk, tids, cam, ring, est, tracks, fps, iters=120, blend=6, log=True, w=None):
+    """No-overlap joint fit ONLY around the moments where the bodies overlap (clinches, punches landing), each
+    window on its own: little graphics memory, minutes instead of a quarter hour, the rest of the clip untouched.
+    Window edges are blended over a few frames into the untouched motion."""
+    import time as _t
+    if len(tids) != 2:
+        return
+    t0 = _t.time()
+    wins = _windows(sk, tids, fps)
+    if log:
+        print(f"      local no-overlap fit: {len(wins)} windows, {sum(b - a + 1 for a, b in wins)} frames")
+    for (fa_, fb_) in wins:
+        subs, idxs = {}, {}
+        for t in tids:
+            fr = np.asarray(sk[t]["frames"]).astype(int)
+            idx = np.flatnonzero((fr >= fa_) & (fr <= fb_))
+            idxs[t] = idx
+            subs[t] = _slice(sk[t], idx)
+        if min(len(i) for i in idxs.values()) < 5:
+            continue
+        fit(subs, tids, cam, ring, est, tracks, fps, iters=iters, log=False, w=w)
+        for t in tids:
+            s, sub, idx = sk[t], subs[t], idxs[t]
+            m = len(idx)
+            wgt = np.ones(m)
+            r = min(blend, m // 3)
+            if r:
+                ramp = np.linspace(0, 1, r + 2)[1:-1]
+                wgt[:r], wgt[-r:] = ramp, ramp[::-1]
+            for k in ("kp3d", "joints", "markers", "kp3d_cam", "joints_cam", "markers_cam", "cam_t"):
+                if k in sub and k in s and s[k] is not None:
+                    old, new = np.asarray(s[k])[idx], np.asarray(sub[k])
+                    ww = wgt.reshape((-1,) + (1,) * (old.ndim - 1))
+                    arr = np.array(s[k], copy=True)
+                    arr[idx] = old * (1 - ww) + new * ww
+                    s[k] = arr
+            if "mhr_params" in sub:                       # mesh pose: take the window's middle part
+                core = slice(r, m - r) if r else slice(0, m)
+                arr = np.array(s["mhr_params"], copy=True)
+                arr[idx[core]] = np.asarray(sub["mhr_params"])[core]
+                s["mhr_params"] = arr
+            s["xyz"] = s["kp3d"]
+    if log:
+        print(f"      local no-overlap fit done in {_t.time() - t0:.0f}s")

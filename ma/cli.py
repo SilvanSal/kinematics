@@ -18,6 +18,7 @@ from . import db, events as E, pose3d, quality, render, track, video
 # Geometry chain switches, decided by measurement (ma/chaincheck.py, 2026-12-13): both broke the video match
 APPLY_GVHMR_PATH = False
 RING_KEEPS_FIGHTERS_INSIDE = False   # ring fit with "feet inside the ropes": 37 -> 23 % outside but video 30 -> 44-61 px
+LOCAL_NO_OVERLAP = True      # no-overlap joint fit only in short windows around overlaps (light, fast)
 FOOT_LOCK = False            # foot lock costs video alignment (30 -> 47-186 px, sweep 2026-12-14): off
 FEET_ON_CANVAS = False       # moving fighters along their foot ray made the video match worse (15 -> 26-31 px)
 ROPES_RULE = False           # shoving fighters inside the ropes slid Tyson up to 1.7 m off the video (user: moonwalk)
@@ -220,6 +221,13 @@ def main():
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
                         CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
+                        if LOCAL_NO_OVERLAP and len(roles) == 2 and all("fit" in sk[t_] for t_ in roles):
+                            from . import jointfit as JF, landmarks as LMK
+                            lmt_ = LMK.load()
+                            for t_ in roles:
+                                sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
+                            JF.fit_local(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
+                            CC.report("local no-overlap fit", sk, list(roles), cam_, tracks, fps)
                         for t_ in roles:
                             RING.ground_snap(sk[t_], fps, name=roles[t_])
                         CC.report("feet on the canvas", sk, list(roles), cam_, tracks, fps)

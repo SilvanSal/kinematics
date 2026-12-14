@@ -98,6 +98,29 @@ with file:// in the browser pane. The pane has no network: everything must be in
 - Athletic default body: identity from the shirtless boxer (`models/mhr/athletic_identity.npy`); preview
   `screens/5_mhr_body_skin_preview.html`. Realistic procedural gloves `viewer/glove.js`.
 
+## 3g. State 2026-12-14 (night): what is ON / OFF and why (measured with ma/chaincheck.py)
+Chain for broadcast clips (two fighters, moving camera): SAM 3D Body -> optimiser (`refine_chunked`, 200-frame pieces,
+same body build, smoothing weight 25) with occlusion interpolation -> camera compensation (pan/tilt/zoom) -> ring fit
+(canvas edges + fighters' feet as witness) -> `ring.place` with ONE size factor per fighter (scale about the camera:
+picture unchanged, feet on the canvas) -> local no-overlap fit (`jointfit.fit_local`, windows around overlaps)
+-> vertical feet snap (`ring.ground_snap`) -> whole-body peak-preserving smoothing (`ma/smoothing.py`, one adaptive
+One-Euro cutoff per frame + fixed limb lengths) -> QA -> knockdowns (`ma/knockdown.py`) -> hits (`ma/impacts.py`)
+-> viewer (overlay of the fitted skeleton on the video in the Labels tab: `proj2d`).
+OFF (flags at the top of `ma/cli.py`), each because it made the video match or the motion worse:
+- `FOOT_LOCK` (whole-body horizontal lock): slide 0.9 -> 0.6 m/s but video 30 -> 47-186 px.
+- `ROPES_RULE` (shove fighters inside the ropes): moved Tyson up to 1.7 m -> moonwalking.
+- `RING_KEEPS_FIGHTERS_INSIDE` (ring fit with feet inside): video 30 -> 44-61 px.
+- `JOINT_FIT` (whole clip): hard foot rules made bodies wobble ("jelly fish"); no-overlap-only took 18 min / full GPU.
+- `APPLY_GVHMR_PATH`: GVHMR's path pulled bodies 60-120 px off the video (GVHMR installed, unused).
+- Optimiser foot lock (`FOOT_LOCK_IN_OPTIMISER`): same wobble problem.
+Known open: standing-foot slide ~0.9/1.4 m/s (SAM leg jitter), Tyson 37 % "outside the ropes" in the Corona corner
+(ring edge there 20-40 cm off), hit thresholds provisional (too many for the opponent in clinches), track lost when a
+fighter lies on the canvas, whole-body face keypoints (chin/jaw) not added yet.
+Body shape: each fighter's own SAM estimate at his real height (the "athletic" template was the "fat dummy").
+UI: new app (`app/index.html`: job cards with next step, picker with 6 frames, library search) and viewer (top bar,
+tabs, label mode with big video). Cloud: `cloud/setup_runpod.sh` (untested). Desktop shortcut -> `start_app.cmd`.
+GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALLOC_CONF=expandable_segments.
+
 ## 3f. Ring, GVHMR, collisions, occlusion (2026-12-13, night)
 - **Ring registration** `ma/ring.py` (docs/RING_AND_CAMERA.md): canvas colour under the feet -> canvas mask ->
   upper boundary = far/side edges -> cast onto the floor with the camera model -> far + left + right edge fitted to
