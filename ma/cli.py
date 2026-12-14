@@ -249,7 +249,7 @@ def main():
                             RING.ground_snap(sk[t_], fps, name=roles[t_])
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
-                            SM.apply(sk[t_], fps)
+                            SM.apply(sk[t_], fps_phys)
                         CC.report("joint fit", sk, list(roles), cam_, tracks, fps)
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
@@ -267,7 +267,7 @@ def main():
                             CC.report("foot lock", sk, list(roles), cam_, tracks, fps)
                         from . import smoothing as SM
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
-                            SM.apply(sk[t_], fps)
+                            SM.apply(sk[t_], fps_phys)
                         CC.report("smoothing", sk, list(roles), cam_, tracks, fps)
                         # body volumes LAST: no-overlap fit only around the overlaps, starting from the current state
                         if LOCAL_NO_OVERLAP and len(roles) == 2 and all("fit" in sk[t_] for t_ in roles):
@@ -315,6 +315,15 @@ def main():
             CC.report("final no-overlap pass", sk, list(roles), cam_, tracks, fps)
         if WHOLE_BODY_SEPARATION:                  # replaced by limb-level separation (in progress)
             _RG.separate(sk, list(roles), fps)
+    # ---- the very last geometric step: on the floor, never below it (rigid: proportions untouched)
+    if args.backend == "sam3d":
+        from . import ring as _RG2
+        for tid, role in roles.items():
+            if sk[tid].get("in_ring"):
+                _RG2.on_ground(sk[tid], fps_phys, name=role)
+        if cam_ is not None and len(roles) == 2:
+            from . import chaincheck as CC
+            CC.report("on the ground (last step)", sk, list(roles), cam_, tracks, fps)
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
     # knockdowns: any body part other than the feet on the canvas (or going down out of sight)
@@ -545,7 +554,8 @@ def main():
                       f"(tape {binfo['target']['weight_kg']:.0f})")
             elif ident is None:
                 print(f"      body build {role}: no published measurements for {nm!r}; SAM's estimate")
-            glbs[tid] = {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps, identity=ident)}
+            glbs[tid] = {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps, identity=ident,
+                                                         smooth_fps=fps_phys)}
         rig = json.loads((out / "body_athlete.rig.json").read_text(encoding="utf-8"))
         names = pose3d_sam.KP_NAMES
     else:

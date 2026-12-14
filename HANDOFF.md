@@ -143,6 +143,13 @@ GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALL
   (image contacts). `no_sink` ignores the feet (SAM's toes dip a few cm; lifting for those cost 30 px, 71 % of frames)
   -> only acts when a knee/hip/hand/head is below the canvas (Ali going down: 4 % of frames). Ali-Frazier: video 7 px,
   planted foot in the air 57/43 % -> 46/40 %. No-overlap windows capped at 200 frames (8 GB ran out).
+- **On the ground, rigid** (`ring.on_ground`, last geometric step, user rule: never below the floor, feet on it where
+  planted, proportions untouched): one vertical translation per frame. Ali-Frazier: lowest point exactly 0, but median
+  lift 8-10 cm -> video 16/11 -> 51/55 px, overlaps 7 -> 276 (SAM's two legs disagree: putting one planted foot down
+  makes the other foot's toes poke through, so the whole body goes up). Candidate fix: leg IK (feet to the floor,
+  pelvis/upper body stay on the video, bone lengths kept) incl. re-solving the 3D body's leg rotations.
+- Smoothing now in REAL time (`fps_phys`) and also on the 3D body's joint rotations (`viewer_data.smooth_pose_params`):
+  head/neck jitter 10x lower. Viewer: 'real time xF' (slow motion), 2x, 4x buttons; Labels play keeps the speed.
 - **AI check (optional, DeepSeek)** `ma/llm.py`, `docs/LLM_CHECK.md`: FIND (boxes for a fighter the tracker lost,
   before SAM) and REVIEW (after 3D: feet down, skeleton ok, punches/knockdowns). Pictures chosen by need: event
   strips BEFORE|MOMENT|AFTER (+-0.08 s real time) + checks where the 3D may be wrong, budget 40. Key stays local

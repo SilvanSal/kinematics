@@ -682,3 +682,46 @@ def no_sink(s, fps, log=True, name=""):
     if log:
         print(f"      no sinking ({name}): lifted out of the floor in {np.mean(lift > 0.005):.0%} of frames, "
               f"max {lift.max() * 100:.0f} cm")
+
+
+def on_ground(s, fps, log=True, name="", smooth_s=0.1):
+    """LAST geometric step, the rule (user): a fighter stands on the floor and never goes below it - done RIGIDLY:
+    one vertical translation per frame for the whole body, so the figure's proportions and movement are untouched.
+    - frames where the video shows a foot planted (image contacts): that foot's sole goes to the floor;
+    - frames with no foot down (a step, a jump): the correction is interpolated between planted frames, so a jump
+      stays a jump;
+    - hard limit: no body point (feet included) below the floor, ever.
+    fps: frames per REAL second (slow motion: the smoothing window is real time)."""
+    from scipy.ndimage import uniform_filter1d
+    from .pose3d_sam import K
+    k = s["kp3d"]
+    n = len(k)
+    sole = {q: np.min(k[:, [K[f"{q}_heel"], K[f"{q}_big_toe"], K[f"{q}_small_toe"]], 1], 1) for q in "lr"}
+    c = s.get("contacts")
+    need = np.full(n, np.nan)
+    if c is not None and np.asarray(c).size == 2 * n:
+        c = np.asarray(c, bool).reshape(n, 2)
+        h = np.where(c, np.stack([sole["l"], sole["r"]], 1), np.inf).min(1)
+        need[np.isfinite(h)] = -h[np.isfinite(h)]
+    have = np.isfinite(need)
+    idx = np.arange(n)
+    need = np.interp(idx, idx[have], need[have]) if have.sum() >= 2 else np.zeros(n)
+    w = max(1, int(round(smooth_s * fps)) | 1)
+    need = uniform_filter1d(need, w, mode="nearest")
+    pts = k[:, :70, 1]
+    if "markers" in s and s["markers"] is not None and len(s["markers"]) == n:
+        pts = np.concatenate([pts, s["markers"][..., 1]], 1)
+    floor_need = -pts.min(1)                         # lift needed so the lowest point is exactly on the floor
+    dy = np.maximum(need, floor_need)
+    d = np.zeros((n, 3))
+    d[:, 1] = dy
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d)
+    if log:
+        print(f"      on the ground ({name}, rigid): median correction {np.median(np.abs(dy)) * 100:.1f} cm, "
+              f"planted feet in {have.mean():.0%} of frames, lowest point after: "
+              f"{(s['kp3d'][:, :70, 1].min()) * 100:+.1f} cm")
+

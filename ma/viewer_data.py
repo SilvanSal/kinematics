@@ -16,13 +16,29 @@ RIG_MAP = {"l_hip": "l_upleg", "r_hip": "r_upleg", "l_knee": "l_lowleg", "r_knee
 MHR_PY = ROOT / ".venv-mhr" / "Scripts" / "python.exe"
 
 
-def export_glb(person_sk, out_path, fps, lod=3, identity=None):
+def smooth_pose_params(mp, fps):
+    """Joint rotations of the 3D body (MHR pose parameters 6..135; root and bone scales untouched): the same
+    peak-preserving One-Euro filter as the stick figure, per parameter, zero phase. SAM's per-frame head/neck
+    rotations jitter 2-3x more where a fighter is half hidden (Frazier behind Ali). fps: frames per REAL second."""
+    from .smoothing import zero_phase
+    mp = np.asarray(mp, np.float64).copy()
+    if len(mp) < 5:
+        return mp
+    rot = np.unwrap(mp[:, 6:136], axis=0)
+    mp[:, 6:136] = zero_phase(rot, fps, min_cutoff=1.5, beta=0.5)
+    return mp
+
+
+def export_glb(person_sk, out_path, fps, lod=3, identity=None, smooth_fps=None):
     """MHR params of one tracked person -> animated skinned .glb (runs in the py3.12 MHR env)."""
     npz = out_path.with_suffix(".npz")
     # body shape: fitted to the fighter's published measurements (ma/bodyshape.py) when known, else SAM 3D Body's
     # own estimate (median over the clip). Size: the skeleton the mesh is aligned to is scaled to his real height.
     ident = np.asarray(person_sk["shape"] if identity is None else identity, np.float32).reshape(-1)
-    np.savez(npz, model_parameters=person_sk["mhr_params"].astype(np.float32), identity_coeffs=ident)
+    mp = person_sk["mhr_params"]
+    if smooth_fps:
+        mp = smooth_pose_params(mp, smooth_fps)
+    np.savez(npz, model_parameters=np.asarray(mp, np.float32), identity_coeffs=ident)
     r = subprocess.run([str(MHR_PY), str(ROOT / "tools" / "mhr_glb.py"), str(npz), str(out_path),
                         "--fps", str(fps), "--lod", str(lod)], capture_output=True, text=True)
     if r.returncode:
