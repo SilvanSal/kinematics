@@ -2,6 +2,10 @@
 
 *Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13 (afternoon).*
 
+## 00. READ FIRST (2026-12-14 evening): docs/REVIEW_2026-12-14.md - step back, before/after, rules
+Rule: a change stays only if `python -m ma.bench` is better on one clip and not worse on any (ground truth first:
+data/labels/<clip>.json punches, <clip>.feet.json foot clicks). Next: suite runner + simple/full switch, user labels.
+
 ## 0. MASTER PLAN (user-confirmed order, 2026-12-13 evening) — execute top to bottom, commit + push after each
 1. ✅ v1 DONE **Per-clip optimisation** (`ma/refine.py`, ~6 min/531 frames on RTX 2000): jitter (joint acc median 27→6),
    2D fit 21.6→15.9 px, stance-foot slide median 45→3 cm/s (p90 still ~55: weight transfer, lead-foot steps).
