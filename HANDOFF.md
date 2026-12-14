@@ -150,6 +150,16 @@ GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALL
   pelvis/upper body stay on the video, bone lengths kept) incl. re-solving the 3D body's leg rotations.
 - Smoothing now in REAL time (`fps_phys`) and also on the 3D body's joint rotations (`viewer_data.smooth_pose_params`):
   head/neck jitter 10x lower. Viewer: 'real time xF' (slow motion), 2x, 4x buttons; Labels play keeps the speed.
+- **Leg IK replaces the rigid ground step** (`ma/legik.py`, last geometric step; user chose it). Pelvis + upper body stay
+  as fitted to the video; only MHR leg pose params 50-67 change, solved through SAM's differentiable MHR model (GPU,
+  Adam, 200 it., chunks of 300 frames). Targets: ankle joint + heel / big toe / small toe (carried rigidly by their
+  leg joint) moved vertically: planted foot (image contacts) -> sole on the floor; else only out of the floor;
+  temporal steadiness TSMOOTH 0.3; out of reach -> small rigid lift (never below). Mesh, joints, stick figure,
+  camera arrays all updated. Tyson: video 28/36 -> 29/36 px, planted foot in the air 58/43 -> 41/24 %, slide
+  unchanged, overlap 0. Ali-Frazier: video 16/11 -> 20/12 px (rigid lift was 51/55), in the air 54/40 -> 38/30 %,
+  overlap 5 -> 43 frames (no-overlap pass after the IK: open). Slide
+  unchanged, overlap 0. 3D body rotations smoothed before the IK (not at export). `MA_DUMP_IK=<file>` saves the state
+  before the IK for quick iteration.
 - Slow-motion factor by hand: user says Ali-Frazier is clearly faster than the measured x2.3 (wrist-speed estimate
   too low for this clip). Viewer field 'real time x[..]' -> POST /api/timebase/<clip> -> data/timebase_overrides.json;
   `cli --slowmo-factor` or the override wins over the measurement in the next analysis.

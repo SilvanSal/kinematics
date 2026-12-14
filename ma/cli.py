@@ -318,15 +318,25 @@ def main():
             CC.report("final no-overlap pass", sk, list(roles), cam_, tracks, fps)
         if WHOLE_BODY_SEPARATION:                  # replaced by limb-level separation (in progress)
             _RG.separate(sk, list(roles), fps)
-    # ---- the very last geometric step: on the floor, never below it (rigid: proportions untouched)
+    # ---- the very last geometric step: feet on the floor by leg IK (body stays on the video, legs bend)
     if args.backend == "sam3d":
-        from . import ring as _RG2
+        from . import ring as _RG2, legik as LIK, pose3d_sam as _ps2, viewer_data as _VD2
+        est_ik = None
+        if _os.environ.get("MA_DUMP_IK"):                 # debugging: state just before the leg IK
+            Path(_os.environ["MA_DUMP_IK"]).write_bytes(pickle.dumps(dict(sk=sk, roles=roles, fps=fps, fps_phys=fps_phys,
+                                                                         cam=cam_, tracks=tracks)))
         for tid, role in roles.items():
-            if sk[tid].get("in_ring"):
-                _RG2.on_ground(sk[tid], fps_phys, name=role)
+            if not sk[tid].get("in_ring"):
+                continue
+            # 3D body joint rotations: same peak-preserving smoothing as the stick figure (head jitter)
+            sk[tid]["mhr_params"] = _VD2.smooth_pose_params(sk[tid]["mhr_params"], fps_phys)
+            _RG2.no_sink(sk[tid], fps_phys, name=role)      # a knee / hip / hand below the canvas: lift (going down)
+            est_ik = est_ik or _ps2.load()
+            LIK.solve(sk[tid], est_ik, fps_phys, name=role)
+        del est_ik
         if cam_ is not None and len(roles) == 2:
             from . import chaincheck as CC
-            CC.report("on the ground (last step)", sk, list(roles), cam_, tracks, fps)
+            CC.report("leg IK (last step)", sk, list(roles), cam_, tracks, fps)
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
     # knockdowns: any body part other than the feet on the canvas (or going down out of sight)
@@ -557,8 +567,7 @@ def main():
                       f"(tape {binfo['target']['weight_kg']:.0f})")
             elif ident is None:
                 print(f"      body build {role}: no published measurements for {nm!r}; SAM's estimate")
-            glbs[tid] = {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps, identity=ident,
-                                                         smooth_fps=fps_phys)}
+            glbs[tid] = {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps, identity=ident)}
         rig = json.loads((out / "body_athlete.rig.json").read_text(encoding="utf-8"))
         names = pose3d_sam.KP_NAMES
     else:
