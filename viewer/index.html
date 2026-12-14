@@ -127,7 +127,7 @@
       <div class="seg" id="lab_mode" style="margin-top:10px"><button data-m="punch" class="on">Punches</button><button data-m="feet">Feet on the floor</button></div>
       <div id="lab_feet" style="display:none">
         <div class="step">Hold a key while that foot is on the floor</div>
-        <div class="muted" style="line-height:1.5">Play the video (¼× works well) and <b>hold <kbd>F</kbd> while the left foot</b>, <b><kbd>J</kbd> while the right foot</b> of the selected fighter is on the floor; let go when it lifts. One fighter per pass (<kbd>O</kbd> switches). Playing over a stretch again overwrites it. Rows: your clicks (bright = down, grey = up); thin line under each row = what the pipeline thinks.</div>
+        <div class="muted" style="line-height:1.5">Play the video (¼× works well) and <b>hold <kbd>1</kbd> while the left foot</b>, <b><kbd>2</kbd> while the right foot</b> of the selected fighter is on the floor; let go when it lifts. One fighter per pass (<kbd>O</kbd> switches). Playing over a stretch again overwrites it. Rows: your clicks (bright = down, grey = up); thin line under each row = what the pipeline thinks.</div>
         <canvas id="feet_tl" height="92" style="width:100%;margin-top:8px;border:1px solid var(--line2);border-radius:8px;cursor:pointer"></canvas>
         <div class="row" style="margin-top:8px"><button id="feet_save" class="primary">Save feet</button><button id="feet_clear">Clear this fighter</button><span id="feet_status" class="muted"></span></div>
       </div>
@@ -714,7 +714,7 @@ async function loadLabels(clip){
 }
 function labelKey(k){
   if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); drawFeet(); return; }
-  if (LMODE === 'feet') return;                          // feet mode: F / J are the foot keys
+  if (LMODE === 'feet') return;                          // feet mode: 1 / 2 are the foot keys
   if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l');
     $('#lab_status').textContent = `${LKEY[k].replace('_', ' ')} (${LROLE}) at ${t.toFixed(2)} s added - not saved yet`; }
   else if ({ '1': 'landed', '2': 'blocked', '3': 'missed' }[k] && LABELS.length){
@@ -730,7 +730,7 @@ addEventListener('keydown', e => {
 });
 // ---------- feet on the floor: hold F (left) / J (right) while the video plays -> ground truth for foot contacts ----------
 let LMODE = 'punch', FEET = null, feetLast = -1, feetDirty = false;
-const FKEY = { f: false, j: false };
+const FKEY = { '1': false, '2': false };          // 1 = left foot down, 2 = right foot down (held)
 const feetNew = n => { const o = { n }; for (const r of ['athlete', 'opponent']) o[r] = { l: new Uint8Array(n), r: new Uint8Array(n) }; return o; };
 const feetN = () => Math.ceil(((($('#lab_vid').duration) || duration) + 1) * data.fps);
 function feetEnsure(){ const n = feetN(); if (!FEET || FEET.n < n){ const o = feetNew(n);
@@ -739,7 +739,7 @@ function feetRecord(k){            // every video frame passed while playing get
   if (LMODE !== 'feet' || !playing || !FEET) { feetLast = -1; return; }
   feetEnsure();
   const a = (feetLast >= 0 && k > feetLast && k - feetLast < 30) ? feetLast + 1 : k;
-  for (let i = a; i <= k && i < FEET.n; i++){ FEET[LROLE].l[i] = FKEY.f ? 1 : 2; FEET[LROLE].r[i] = FKEY.j ? 1 : 2; }
+  for (let i = a; i <= k && i < FEET.n; i++){ FEET[LROLE].l[i] = FKEY['1'] ? 1 : 2; FEET[LROLE].r[i] = FKEY['2'] ? 1 : 2; }
   feetLast = k; feetDirty = true;
 }
 function drawFeet(){
@@ -769,7 +769,7 @@ document.querySelectorAll('#lab_mode [data-m]').forEach(b => b.onclick = () => {
 addEventListener('keydown', e => { if (LMODE !== 'feet' || e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase(); if (k in FKEY){ e.preventDefault(); FKEY[k] = true; drawFeet(); } });
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k in FKEY){ FKEY[k] = false; drawFeet(); } });
-addEventListener('blur', () => { FKEY.f = FKEY.j = false; });
+addEventListener('blur', () => { FKEY['1'] = FKEY['2'] = false; });
 $('#feet_tl').onclick = e => { const r = e.target.getBoundingClientRect(); goFrame(Math.round((e.clientX - r.left) / r.width * FEET.n)); };
 $('#feet_clear').onclick = () => { feetEnsure(); FEET[LROLE].l.fill(0); FEET[LROLE].r.fill(0); feetDirty = true; drawFeet(); $('#feet_clear').blur(); };
 const rle = a => { const out = []; let s = 0; for (let i = 1; i <= a.length; i++) if (i === a.length || a[i] !== a[s]){ if (a[s]) out.push([s, i - 1, a[s]]); s = i; } return out; };
