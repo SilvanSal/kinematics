@@ -62,7 +62,7 @@ def _capsules(kp):
     return a0, a1, r
 
 
-def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=None):
+def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=None, match_current=False):
     from .ring import world_matrix
     W = dict(d2=1.0, prior3d=40.0, pose=0.5, smooth=25.0, root=2e-4, floor=200.0, below=2000.0, plant=5000.0,
              ring=1e5, volume=4000.0)
@@ -126,6 +126,10 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             o0 = forward(p)
             p["loc0"] = o0["local"] - o0["local"][:, [9, 10]].mean(1, keepdim=True)
             w0, _ = to_world(p, o0["cam"])
+            # start from the CURRENT state (feet on the canvas, smoothed): the per-frame shift between the
+            # optimiser's body and the current one is carried through the fit
+            p["off"] = (T(sk[t]["kp3d"][:, :70]) - w0).mean(1, keepdim=True) if match_current else torch.zeros_like(w0[:, :1])
+            w0 = w0 + p["off"]
             w0 = w0.cpu().numpy()
             ft = {q: w0[:, FEET[q]].mean(1) for q in "lr"}
             from scipy.signal import savgol_filter
@@ -179,6 +183,7 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             lp3 = (loc - p["loc0"]).pow(2).sum(-1).mean()
             lpose = p["d_pose"].pow(2).mean() + p["d_rot"].pow(2).mean()
             Wk, _ = to_world(p, kp)
+            Wk = Wk + p["off"]
             Wd[t] = Wk
             acc = Wk[2:] - 2 * Wk[1:-1] + Wk[:-2]
             lsm = acc.pow(2).sum(-1).mean()
@@ -228,6 +233,11 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             o_ = forward(p, full=True)
             Wk, Xr = to_world(p, o_["cam"])
             Wj, Xj = to_world(p, o_["joints"])
+            Wk, Wj = Wk + p["off"], Wj + p["off"]
+            if match_current:                              # camera-frame copies follow the shifted world
+                Mt_inv = Mt                               # world = M @ (X * up) + o  ->  X = (M^T (world - o)) * up
+                Xr = ((Wk - ot) @ Mt_inv) * up
+                Xj = ((Wj - ot) @ Mt_inv) * up
             s["kp3d"] = Wk.cpu().numpy()
             s["xyz"] = s["kp3d"]
             s["joints"] = Wj.cpu().numpy()
@@ -235,6 +245,9 @@ def fit(sk, tids, cam, ring, est, tracks, fps, iters=120, lr=0.015, log=True, w=
             s["joints_cam"] = Xj.cpu().numpy()
             if "markers" in s and "marker_idx" in s:
                 Wm, Xm = to_world(p, o_["verts"][:, torch.as_tensor(s["marker_idx"], device=dev)])
+                Wm = Wm + p["off"]
+                if match_current:
+                    Xm = ((Wm - ot) @ Mt) * up
                 s["markers"], s["markers_cam"] = Wm.cpu().numpy(), Xm.cpu().numpy()
             s["mhr_params"] = o_["params"].cpu().numpy()
             s["cam_t"] = p["trans"].detach().cpu().numpy()
@@ -316,7 +329,7 @@ def fit_local(sk, tids, cam, ring, est, tracks, fps, iters=120, blend=6, log=Tru
             subs[t] = _slice(sk[t], idx)
         if min(len(i) for i in idxs.values()) < 5:
             continue
-        fit(subs, tids, cam, ring, est, tracks, fps, iters=iters, log=False, w=w)
+        fit(subs, tids, cam, ring, est, tracks, fps, iters=iters, log=False, w=w, match_current=True)
         for t in tids:
             s, sub, idx = sk[t], subs[t], idxs[t]
             m = len(idx)

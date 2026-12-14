@@ -221,13 +221,6 @@ def main():
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
                         CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
-                        if LOCAL_NO_OVERLAP and len(roles) == 2 and all("fit" in sk[t_] for t_ in roles):
-                            from . import jointfit as JF, landmarks as LMK
-                            lmt_ = LMK.load()
-                            for t_ in roles:
-                                sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
-                            JF.fit_local(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
-                            CC.report("local no-overlap fit", sk, list(roles), cam_, tracks, fps)
                         for t_ in roles:
                             RING.ground_snap(sk[t_], fps, name=roles[t_])
                         CC.report("feet on the canvas", sk, list(roles), cam_, tracks, fps)
@@ -239,6 +232,14 @@ def main():
                         for t_ in roles:        # peak-preserving smoothing, once, on what is analysed and shown
                             SM.apply(sk[t_], fps)
                         CC.report("smoothing", sk, list(roles), cam_, tracks, fps)
+                        # body volumes LAST: no-overlap fit only around the overlaps, starting from the current state
+                        if LOCAL_NO_OVERLAP and len(roles) == 2 and all("fit" in sk[t_] for t_ in roles):
+                            from . import jointfit as JF, landmarks as LMK
+                            lmt_ = LMK.load()
+                            for t_ in roles:
+                                sk[t_]["marker_idx"] = np.array([lmt_[m_]["vertex"] for m_ in sk[t_].get("marker_names", [])])
+                            JF.fit_local(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
+                            CC.report("local no-overlap fit", sk, list(roles), cam_, tracks, fps)
                     # GVHMR (video model, contact-aware): the fighters' floor paths + foot contacts, fitted onto
                     # the ring placement -> no jitter / sliding; SAM keeps the detailed body
                     from . import gvhmr as GVH
@@ -283,6 +284,8 @@ def main():
     # hits: a glove arriving fast at the opponent's head / torso, and what it did to him (provisional thresholds)
     if args.backend == "sam3d" and len(roles) == 2:
         from . import impacts as IMP, pose3d_sam as _psh
+        if args.time_base != "realtime":            # slow motion / unknown: speeds are not physical, judge by contact + reaction
+            IMP.PUNCH_SPEED = IMP.PUNCH_SPEED_2D = 0.0
         (ta, ra), (tb, rb) = list(roles.items())
         for x_, y_, r_ in ((ta, tb, ra), (tb, ta, rb)):
             sk[x_]["hits"] = IMP.detect(sk[x_]["kp3d"][:, :70], sk[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps,

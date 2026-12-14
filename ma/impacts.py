@@ -111,7 +111,9 @@ def detect(A, B, names, fps, fa_frames, fb_frames, kp2dA=None, kp2dB=None):
             before = turn[max(0, k - w_before):k]
             jolt = float(turn[a:b].max() / max(np.median(before) if len(before) else 30.0, 30.0)) if b > a else 0.0
             # the target's reaction anywhere in the 0.3 s after (a knockout reaction can lag the contact)
-            landed = shift >= 10.0 or jolt >= 3.0 or (tgt[k] == "torso" and best[k] <= 0.0)
+            # either signal clearly, or both moderately (a knockout punch often gives 9 cm + 2.5x)
+            landed = (shift >= 10.0 or jolt >= 3.0 or shift / 10.0 + jolt / 3.0 >= 1.5
+                      or (tgt[k] == "torso" and best[k] <= 0.0))
             hits.append(dict(frame=int(com[k]), t=round(com[k] / fps, 2), hand=side, target=str(tgt[k]),
                              gap_cm=round(float(best[k]), 1), glove_speed=round(approach, 1),
                              head_shift_cm=round(shift, 1), head_jolt=round(jolt, 1),
