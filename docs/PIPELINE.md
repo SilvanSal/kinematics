@@ -44,26 +44,28 @@ Every frame is checked against what a human body can actually do:
 
 ## 4b. One geometry chain: every quantity has exactly one owner
 
-The fighters' 3D positions pass through these steps **in this order**, each step owns one thing and nothing later
-overrides it. Analysis and viewer see the same final geometry.
+The fighters' 3D positions pass through these steps **in this order**; each step owns one thing, later steps do not
+override it, and analysis and viewer see the same final geometry. Every step is measured (`ma/chaincheck.py`:
+video match in pixels, foot slide, planted foot in the air, outside the ropes, body overlap) and logged.
 
 | # | Step | Owns | Module |
 |---|------|------|--------|
 | 1 | Tracking + **re-joining** after occlusion (referee in front) | who is who, every frame | `track.stitch` |
 | 2 | **SAM 3D Body** per frame | the detailed body (MHR pose, shape, head, hands) | `pose3d_sam` |
-| 3 | **Optimiser** (2D fit, light smoothing) | body pose over time; the only pose smoothing | `refine` |
-| 4 | **Camera compensation** (pan, tilt, zoom from the background) | the camera | `camcomp` |
-| 5 | **Ring registration** (canvas edges -> 7.3 m square) + feet on the canvas | world frame, distance to the camera | `ring.fit/place` |
-| 6 | **GVHMR** (video model, contact-aware) | path over the floor + foot contacts | `gvhmr` |
-| 7 | **Quality gate** | repairs of single bad frames | `qa` |
-| 8 | **Body volumes** (no arm through a torso) | separation of the two fighters | `ring.separate` / `collide` |
-| 9 | Measurement, events, footwork, analytics | numbers | `events`, `footwork`, `analytics` |
-| 10 | Viewer export | glTF mesh aligned to step 8; interpolation between frames only | `viewer_data` |
+| 3 | **Hidden frames** interpolated (referee in front) | no wrong poses, no freezing | `occlusion` |
+| 4 | **Optimiser** in 200-frame pieces (2D fit, light smoothing) | body pose over time | `refine.refine_chunked` |
+| 5 | **Camera compensation** (pan, tilt, zoom from the background) | the camera | `camcomp` |
+| 6 | **Ring fit** (canvas edges -> square; fighters' feet as 2nd witness); no canvas -> floor under the fighters | world frame | `ring.fit` / `ring.pseudo_ring` |
+| 7 | **Placement**: one size factor per fighter about the camera (picture unchanged), ring size from known heights | distance to the camera, ring size | `ring.place` |
+| 8 | **Feet on the canvas** (vertical, real rings only) | floor contact | `ring.ground_snap` |
+| 9 | **Peak-preserving smoothing** (one adaptive cutoff per frame, fixed limb lengths) | jitter | `smoothing` |
+| 10 | **Body volumes**: no-overlap fit only around overlaps, from the current state | no arm through a torso | `jointfit.fit_local` |
+| 11 | **Quality gate**, then a short final no-overlap pass | repairs | `qa`, `jointfit.fit_local` |
+| 12 | Knockdowns, hits, punches, footwork, analytics | numbers | `knockdown`, `impacts`, `events`, ... |
+| 13 | Viewer export (mesh aligned to the final joints; skeleton projected onto the video for labelling) | display | `viewer_data` |
 
-Not allowed after step 8: foot locking, smoothing, re-centring. (Clips without a ring, e.g. static-camera gym
-videos, still use the older calibration + foot-lock path in `calibration` / `viewer_data`.)
-Fallbacks: no GVHMR checkpoints -> step 6 skipped (path from step 5, contacts from the image); no canvas found
--> steps 5 and 8 skipped (fighters centred, no ring frame).
+Switched OFF after measuring (flags at the top of `ma/cli.py`): whole-body foot lock, ropes shove, ring "fighters
+inside" rule, whole-clip joint fit, GVHMR path, optimiser foot lock - each made the video match or the motion worse.
 
 ## 5. Measurement: plain code, no AI
 - **Punches:** found by the fist moving away from the shoulder and back (timing from the stable 2D points),
