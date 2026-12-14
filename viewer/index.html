@@ -741,6 +741,7 @@ async function loadClip(name){
   data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
   for (const p of people) scene.remove(p.root);
   people = data.people.map(p => new Person(p, data.fps, data.kp_names));
+  const rs = data.ring_scale || 1; envGroup.scale.set(rs, 1, rs);       // ring size estimated from the fighters' heights
   if (!data.names?.athlete && / vs\. /.test(data.title || '')){           // older data: names from the title
     const [a, o] = data.title.replace(/\s*\(.*\)$/, '').split(' vs. '); data.names = { athlete: a, opponent: o };
   }

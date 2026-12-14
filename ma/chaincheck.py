@@ -62,7 +62,7 @@ def outside(s, K, ropes=3.05):
         return float("nan")
     soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe")]
     xz = np.abs(s["kp3d"][:, soles][..., [0, 2]])
-    return float(np.mean((xz > ropes).any(axis=(1, 2))))
+    return float(np.mean((xz > ropes * s.get("ring_scale", 1.0)).any(axis=(1, 2))))
 
 
 def overlap(sk, tids, K):

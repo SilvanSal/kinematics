@@ -350,12 +350,33 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True, s
     with no foot on the floor are interpolated. Writes ring coordinates into kp3d/xyz/joints/markers."""
     from scipy.signal import savgol_filter
     from .pose3d_sam import K
-    M, o = world_matrix(ring, cam)
-    k = ring["focal_scale"]
     soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
+    k = ring["focal_scale"]
+    # RING SIZE from the fighters' known heights: if the fighters must shrink on average to stand on the canvas,
+    # the assumed canvas (7.3 m) is too small - scale the ring (and the whole floor) instead of the fighters.
+    if scale_to_canvas and not feet_on_canvas and len(tids) >= 2 and not ring.get("world_scale"):
+        M0, o0 = world_matrix(ring, cam)
+        sizes = []
+        for t in tids:
+            P = sk[t]["kp3d_cam"] * np.array([1.0, 1.0, k])
+            Fy = ((P[:, soles] * camcomp.TO_UP) @ M0.T)[..., 1].min(1)
+            mu = np.where(Fy < -1e-3, -o0[1] / Fy, np.nan)
+            mu = mu[np.isfinite(mu) & (mu > 0.5) & (mu < 2.0)]
+            if len(mu):
+                sizes.append(float(np.median(mu)))
+        if len(sizes) >= 2:
+            c = float(np.clip(1.0 / np.mean(sizes), 0.88, 1.14))
+            ring["cam_height"] *= c
+            ring["center"] = [ring["center"][0] * c, ring["center"][1] * c]
+            ring["world_scale"] = c
+            if log:
+                print(f"      ring size from the fighters' heights: x{c:.3f} -> canvas {2 * ring['half'] * c:.2f} m, "
+                      f"ropes {2 * 3.05 * c:.2f} m")
+    M, o = world_matrix(ring, cam)
     for t in tids:
         s = sk[t]
         n = len(s["frames"])
+        s["ring_scale"] = ring.get("world_scale", 1.0)
         fix = lambda X: X * np.array([1.0, 1.0, k])           # same pixel ray under the solved lens
         P = fix(s["kp3d_cam"])
         Fy = ((P[:, soles] * camcomp.TO_UP) @ M.T)[..., 1]     # height of each sole point relative to the camera
