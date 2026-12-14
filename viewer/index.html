@@ -77,6 +77,9 @@
   /* labels */
   #pane_l .who { display:flex; align-items:center; gap:8px; margin:6px 0 10px; }
   #pane_l .who button.on { background:var(--accent-bg); border-color:var(--accent); color:#9ccaff; }
+  #app.labelmode.bigvid { grid-template-columns: minmax(0, .38fr) minmax(0, 1fr); }
+  #lab_wrap:fullscreen { display:flex; align-items:center; justify-content:center; border-radius:0; border:0; }
+  #lab_wrap:fullscreen video { width:100% !important; height:100% !important; object-fit:contain; }
   #lab_wrap { position:relative; margin:4px 0 8px; border-radius:10px; overflow:hidden; background:#000; border:1px solid var(--line); }
   .lab-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
   .lab-grid button { padding:8px 6px; font-size:12.5px; }
@@ -122,7 +125,8 @@
       </div>
       <div class="row" style="justify-content:space-between">
         <div class="row"><button id="lab_play" class="primary">▶ Play</button><div class="seg"><button id="lab_back" title="previous frame">◀ frame</button><button id="lab_fwd" title="next frame">frame ▶</button></div></div>
-        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="lab_ovon" checked> fitted skeleton</label>
+        <div class="row" style="gap:10px"><label class="muted" style="display:flex;gap:6px;align-items:center" title="key X"><input type="checkbox" id="lab_ovon" checked> stick figure <kbd>X</kbd></label>
+          <button id="lab_big" class="small" title="give the video more room (key V)">⤢ Larger <kbd>V</kbd></button><button id="lab_fs" class="small" title="video full screen - all keys keep working (key G; Esc leaves)">⛶ Full screen <kbd>G</kbd></button></div>
       </div>
       <div class="seg" id="lab_mode" style="margin-top:10px"><button data-m="punch" class="on">Punches</button><button data-m="feet">Feet on the floor</button></div>
       <div id="lab_feet" style="display:none">
@@ -650,8 +654,10 @@ function drawOverlay(frame){
   if (!c || !data) return;
   const W = c.clientWidth, H = c.clientHeight;
   if (c.width !== W || c.height !== H){ c.width = W; c.height = H; }
-  const g = c.getContext('2d'); g.clearRect(0, 0, W, H);
+  const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
   if (!$('#lab_ovon').checked) return;
+  { const vw = v.videoWidth || W, vh = v.videoHeight || H, sc = Math.min(W / vw, H / vh);   // picture area inside the element
+    const dw = vw * sc, dh = vh * sc; g.translate((W - dw) / 2, (H - dh) / 2); g.scale(dw / W, dh / H); }
   for (const p of data.people){
     if (!p.proj2d) continue;
     const i = p.frames.indexOf(frame); if (i < 0) continue;
@@ -712,7 +718,15 @@ async function loadLabels(clip){
   try { const r = await fetch(`/api/labels/${clip}`); if (r.ok) LABELS = (await r.json()).labels || []; } catch {}
   renderLabels();
 }
+const toggleStick = () => { const c = $('#lab_ovon'); c.checked = !c.checked; drawOverlay(curFrame()); };
+const toggleBig = () => { $('#app').classList.toggle('bigvid'); setTimeout(() => { window.dispatchEvent(new Event('resize')); drawOverlay(curFrame()); drawFeet(); }, 60); };
+const toggleFull = () => { const w = $('#lab_wrap'); if (document.fullscreenElement) document.exitFullscreen(); else w.requestFullscreen?.(); };
+document.addEventListener('fullscreenchange', () => setTimeout(() => drawOverlay(curFrame()), 80));
 function labelKey(k){
+  const inLab = $('#app').classList.contains('labelmode');      // W/A/S/D move the 3D view: no clash
+  if (inLab && k === 'x'){ toggleStick(); return; }
+  if (inLab && k === 'v'){ toggleBig(); return; }
+  if (inLab && k === 'g'){ toggleFull(); return; }
   if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); drawFeet(); return; }
   if (LMODE === 'feet') return;                          // feet mode: 1 / 2 are the foot keys
   if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l');
@@ -790,6 +804,8 @@ async function loadFeet(clip){
   } catch {}
   drawFeet();
 }
+$('#lab_big').onclick = () => { toggleBig(); $('#lab_big').blur(); };
+$('#lab_fs').onclick = () => { toggleFull(); $('#lab_fs').blur(); };
 document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
 document.querySelectorAll('#lab_out [data-o]').forEach(b => b.onclick = () => { labelKey({ landed: '1', blocked: '2', missed: '3' }[b.dataset.o]); b.blur(); });
 let stepTarget = null;            // frame to land on after a pause triggered by a frame step / slider
