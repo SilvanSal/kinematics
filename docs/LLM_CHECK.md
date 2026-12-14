@@ -38,13 +38,21 @@ foot really stands on the canvas (floating / sinking), what happened (punches, o
 
 **Package:** same system prompt + task + fighter descriptions + clip info (frames, fps, real time or slow motion)
 + **our own findings** as text (hits with head movement, knockdowns, hidden stretches - "may be wrong, check them")
-+ up to ~40 frames spread over the clip plus the frames of our hits / knockdowns, each with **our fitted skeletons
-drawn on the real frame** (red athlete, green opponent) and `Frame n (t = s):`.
++ pictures chosen **by need**, not spread evenly (budget 40, setting "pictures per clip" 8-120):
+  - **STRIP pictures** (`S<n>`): three frames side by side - BEFORE | MOMENT | AFTER, +-0.08 s of *real* time
+    (so in slow motion the frames are further apart) - for each of our landed hits, knockdowns, fist-extension
+    peaks (punch candidates, up to 55 % of the budget) and pelvis drops. One frame cannot show whether a punch
+    landed; the head snapping between MOMENT and AFTER can.
+  - **CHECK pictures** (`F<frame>`): one frame where our 3D may be wrong - middle of hidden stretches, skeleton far
+    from the 2D detection, lowest foot more than 8 cm above/below the floor, bodies overlapping - the rest of the
+    budget spread over the clip.
+  - all cropped around both fighters, **our fitted skeletons drawn on the real frame** (red athlete, green opponent).
 With a text-only model: the same questions over a per-frame table (lowest foot height, pelvis height, ankles seen).
 
-**Answer:** per frame: `referee_blocks`, `shot`, and per fighter `skeleton_ok`, `feet`
-(both_down / left_down / right_down / none_down / not_visible), `posture`; plus `events` (punch: by, hand, type,
-target, outcome, confidence; knockdown: who, first contact, confidence; clinch: from-to) and `overall`.
+**Answer:** per CHECK picture: `referee_blocks` and per fighter `skeleton_ok`, `feet`
+(both_down / left_down / right_down / none_down / not_visible), `posture`; per STRIP picture `what`
+(punch / knockdown / nothing / unclear) with punch fields (by, hand, type, target, outcome, confidence) or
+knockdown fields (who, first contact), plus feet; and `overall`.
 
 **Applied:**
 - **Feet:** where the model *sees* a foot on the canvas, that fighter's lowest foot is put on the floor; between

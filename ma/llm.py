@@ -35,7 +35,7 @@ MODELS = {
                             price_in=0.66, price_out=1.98),
 }
 DEFAULT_MODEL = "deepseek-flash"
-PROMPT_VERSION = "2026-12-14.1"
+PROMPT_VERSION = "2026-12-14.2"
 
 
 # ---------------------------------------------------------------------------------------------- config / client
@@ -185,39 +185,45 @@ Answer format:
 judged from visible parts such as a glove, the head or the legs, and set "visible" to "hidden"; if he is not in
 the picture at all: null and "absent")."""
 
-REVIEW_TASK = """TASK: CHECK OUR 3D RECONSTRUCTION. On every frame our fitted skeletons are drawn:
+REVIEW_TASK = """TASK: CHECK OUR 3D RECONSTRUCTION AND SAY WHAT HAPPENS. Our fitted skeletons are drawn on the frames:
 RED = athlete, GREEN = opponent. Fighters: {fighters}
 Clip: {clip_info}
-Our pipeline's own findings so far (may be wrong, check them against the frames):
+Our pipeline's own findings so far (may be wrong - check them against the pictures):
 {pipeline_findings}
 
-For EVERY frame answer:
-- skeleton_ok: does the RED skeleton lie on the athlete's body (and GREEN on the opponent's)? true / false
-  (false if it lies on the wrong person, the referee, or clearly off the body) / "not_visible".
+You get two kinds of pictures, each announced with its id:
+- CHECK pictures (one frame, id "F<frame>"): chosen where our reconstruction may be wrong (a fighter lost or hidden,
+  skeleton far from the body, feet floating or sinking, bodies overlapping) plus some spread over the clip.
+- STRIP pictures (id "S<n>", three frames side by side: BEFORE | MOMENT | AFTER, frame numbers printed above each
+  part): chosen at moments where something may happen (a fist extends, a glove reaches the other fighter, a fighter
+  drops). Judge the MOVEMENT across the three parts.
+Pictures are crops around the two fighters.
+
+For EVERY CHECK picture answer per fighter:
+- skeleton_ok: does the RED skeleton lie on the athlete's body (GREEN on the opponent's)? true / false (on the wrong
+  person, the referee, or clearly off the body) / "not_visible".
 - feet: which of that fighter's feet are on the canvas: "both_down" | "left_down" | "right_down" | "none_down"
-  (both in the air: jumping, falling) | "not_visible" (feet out of the picture or hidden).
+  (both in the air) | "not_visible" (out of the picture or hidden).
 - posture: "standing" | "crouching" | "kneeling" | "sitting" | "lying" | "falling" | "unclear".
-- referee_blocks: whom the referee hides: "none" | "athlete" | "opponent" | "both".
-- shot: "wide" | "medium" | "closeup" | "replay" | "other".
-Then list EVENTS you can see across the frames (use the frame numbers):
-- punches: who throws, which hand (lead/rear), type (jab, cross, lead_hook, rear_hook, lead_upper, rear_upper),
-  target (head/body), outcome (landed / blocked / missed / unclear), your confidence 0-1.
-- knockdowns: who, frame where he goes down, which body part touches the canvas first (if visible).
-- clinches: first and last frame.
+plus referee_blocks ("none" | "athlete" | "opponent" | "both").
+
+For EVERY STRIP answer what happens in the MOMENT part:
+- what: "punch" | "no_punch" (guard, feint, push, clinch, stretching) | "knockdown" | "clinch" | "unclear".
+- for a punch: by (athlete/opponent), hand (lead/rear), punch (jab, cross, lead_hook, rear_hook, lead_upper,
+  rear_upper), target (head/body), outcome (landed / blocked / missed / unclear), confidence 0-1.
+- for a knockdown: who, first_contact (glove/knee/hip/back/head/unclear), confidence.
+- feet of both fighters in the MOMENT part (same values as above).
 
 Answer format:
 {{"frames": [
-   {{"frame": <n>, "referee_blocks": "...", "shot": "...",
-     "athlete":  {{"skeleton_ok": true|false|"not_visible", "feet": "...", "posture": "..."}},
-     "opponent": {{"skeleton_ok": true|false|"not_visible", "feet": "...", "posture": "..."}} }}
- ],
- "events": [
-   {{"type": "punch", "frame": <n>, "by": "athlete|opponent", "hand": "lead|rear", "punch": "...",
-     "target": "head|body", "outcome": "landed|blocked|missed|unclear", "confidence": 0.0-1.0}},
-   {{"type": "knockdown", "frame": <n>, "who": "athlete|opponent", "first_contact": "glove|knee|hip|back|head|unclear",
-     "confidence": 0.0-1.0}},
-   {{"type": "clinch", "frame": <first>, "frame_end": <last>}}
- ],
+   {{"id": "F<frame>", "frame": <frame>, "referee_blocks": "...",
+     "athlete": {{"skeleton_ok": true|false|"not_visible", "feet": "...", "posture": "..."}},
+     "opponent": {{"skeleton_ok": true|false|"not_visible", "feet": "...", "posture": "..."}} }} ],
+ "strips": [
+   {{"id": "S<n>", "frame": <the MOMENT frame>, "what": "...", "by": "athlete|opponent|null", "hand": "lead|rear|null",
+     "punch": "...|null", "target": "head|body|null", "outcome": "landed|blocked|missed|unclear|null",
+     "who": "athlete|opponent|null", "first_contact": "...|null", "confidence": 0.0-1.0,
+     "athlete_feet": "...", "opponent_feet": "..."}} ],
  "overall": {{"identity_swapped": true|false, "note": "..."}}}}"""
 
 REVIEW_TEXT_ONLY = """TASK: CHECK OUR 3D RECONSTRUCTION FROM ITS NUMBERS (you cannot see the video).
@@ -354,31 +360,214 @@ def _draw_skeletons(img, sk, roles, frame):
     return img
 
 
-def review(video, sk, roles, fighters, fps, clip_info, findings, model=None, max_frames=40, extra_frames=(),
-           log=print):
-    """Our fitted skeletons drawn on sampled frames -> per-frame checks + events (see REVIEW_TASK)."""
+def _crop_box(sk, roles, frames, w, h, tracks=None, pad=0.25):
+    """One crop rectangle around both fighters over the given frames (from the overlay points or the 2D boxes)."""
+    xs, ys = [], []
+    for tid in roles:
+        s_ = sk[tid]
+        fr = list(map(int, s_["frames"]))
+        for f in frames:
+            if f in fr and s_.get("proj2d") is not None:
+                P = np.asarray(s_["proj2d"][fr.index(f)])[:70]
+                ok = (P[:, 0] > -0.2) & (P[:, 0] < 1.2) & (P[:, 1] > -0.2) & (P[:, 1] < 1.2)
+                xs += list(P[ok, 0] * w)
+                ys += list(P[ok, 1] * h)
+            elif tracks is not None and tid in tracks:
+                tf = list(map(int, tracks[tid]["frames"]))
+                if f in tf:
+                    b = tracks[tid]["boxes"][tf.index(f)]
+                    xs += [b[0], b[2]]
+                    ys += [b[1], b[3]]
+    if not xs:
+        return 0, 0, w, h
+    x1, x2, y1, y2 = min(xs), max(xs), min(ys), max(ys)
+    px, py = (x2 - x1) * pad + 40, (y2 - y1) * pad + 40
+    x1, x2, y1, y2 = max(0, x1 - px), min(w, x2 + px), max(0, y1 - py), min(h, y2 + py)
+    if (x2 - x1) < 0.35 * w:                                     # never crop tighter than a third of the frame
+        c = (x1 + x2) / 2
+        x1, x2 = max(0, c - 0.175 * w), min(w, c + 0.175 * w)
+    return int(x1), int(y1), int(x2), int(y2)
+
+
+def select_review_items(sk, roles, fps, fps_real, tracks=None, budget=40, size=(1920, 1080)):
+    """Pictures for the REVIEW, by need (the pipeline's own signals), within a budget of pictures:
+      strips  (before | moment | after, +-0.08 s REAL time): our hits and knockdowns, then punch candidates
+              (fist extension peaks), pelvis dropping
+      checks  (single frames): hidden / lost stretches, skeleton far from the 2D detection, feet floating or
+              sinking, bodies overlapping; the rest of the budget spread over the clip.
+    Returns (strips [(moment, [before, moment, after], reason)], checks [(frame, reason)])."""
+    from .pose3d_sam import K
+    tids = list(roles)
+    frs = {t: np.asarray(sk[t]["frames"]).astype(int) for t in tids}
+    common = sorted(set.intersection(*[set(v) for v in frs.values()])) if len(tids) > 1 else sorted(frs[tids[0]])
+    allf = sorted(set().union(*[set(v) for v in frs.values()]))
+    if not allf:
+        return [], []
+    d = max(2, int(round(0.08 * fps_real)))                      # 0.08 s of REAL time (slow motion: more frames)
+    strips, used = [], set()
+
+    def add_strip(f, why):
+        if any(abs(f - u) < 2 * d for u in used):
+            return
+        ref = common if common else allf
+        trip = [min(ref, key=lambda x: abs(x - g)) for g in (f - d, f, f + d)]
+        strips.append((trip[1], trip, why))
+        used.add(f)
+
+    # 1. our own hits and knockdowns
+    for t in tids:
+        for h in sk[t].get("hits", []):
+            if h.get("outcome") == "landed":
+                add_strip(int(h["frame"]), f"our hit: {roles[t]} {h['hand']} glove -> {h['target']}")
+        for k in sk[t].get("knockdowns", []):
+            add_strip(int(k["frame_start"]), f"our knockdown: {roles[t]}")
+    # 2. punch candidates: peaks of the fist's distance from the shoulder (both hands, both fighters)
+    cands = []
+    for t in tids:
+        k = sk[t]["kp3d"]
+        for s_ in "lr":
+            reach = np.linalg.norm(k[:, K[f"{s_}_wrist"]] - k[:, K[f"{s_}_shoulder"]], axis=1)
+            if len(reach) < 7:
+                continue
+            from scipy.signal import find_peaks
+            pk, pr = find_peaks(reach, prominence=0.12, distance=max(3, int(0.25 * fps_real)))
+            cands += [(float(pr["prominences"][i]), int(frs[t][p]), f"fist extends: {roles[t]} {s_}") for i, p in enumerate(pk)]
+    for _, f, why in sorted(cands, reverse=True):
+        if len(strips) >= budget * 0.55:
+            break
+        add_strip(f, why)
+    # 3. a fighter dropping (pelvis falling fast)
+    for t in tids:
+        pel = sk[t]["kp3d"][:, [K["l_hip"], K["r_hip"]], 1].mean(1)
+        if len(pel) > 10:
+            drop = pel[:-int(0.2 * fps_real) or None] - pel[int(0.2 * fps_real):]
+            if len(drop) and drop.max() > 0.25:
+                add_strip(int(frs[t][int(np.argmax(drop)) + int(0.2 * fps_real)]), f"{roles[t]} drops")
+
+    checks, cused = [], set()
+
+    def add_check(f, why):
+        if any(abs(f - u) < max(2, d) for u in cused) or len(checks) >= budget - len(strips):
+            return
+        checks.append((int(f), why))
+        cused.add(f)
+
+    for t in tids:
+        s_ = sk[t]
+        fr = frs[t]
+        occ = np.asarray(s_.get("occluded", np.zeros(len(fr), bool)), bool)
+        if occ.any():                                             # hidden stretches: their middle
+            runs, start = [], None
+            for i, v in enumerate(list(occ) + [False]):
+                if v and start is None:
+                    start = i
+                if not v and start is not None:
+                    runs.append((start, i - 1))
+                    start = None
+            for a, b in runs:
+                add_check(int(fr[(a + b) // 2]), f"{roles[t]} hidden / interpolated")
+        if s_.get("proj2d") is not None and s_.get("kp2d") is not None:   # skeleton far from the 2D detection
+            P = np.asarray(s_["proj2d"])[:, [0, 1, 2, 3, 4, 5, 6, 7, 8, 62, 41, 9, 10, 11, 12, 13, 14]]
+            kp = np.asarray(s_["kp2d"])
+            if len(kp) == len(P):
+                err = np.where(kp[..., 2] > 0.5, np.linalg.norm(P * list(size) - kp[..., :2], axis=-1), np.nan)
+                e = np.nanmedian(err, axis=1)
+                if np.isfinite(e).any():
+                    thr = max(3 * np.nanmedian(e), 60)
+                    for i in np.argsort(np.nan_to_num(-e))[:4]:
+                        if np.isfinite(e[i]) and e[i] > thr:
+                            add_check(int(fr[i]), f"{roles[t]} skeleton {e[i]:.0f} px from the 2D detection")
+        k = s_["kp3d"]                                            # feet floating / sinking
+        sole = k[:, [K["l_heel"], K["r_heel"], K["l_big_toe"], K["r_big_toe"]], 1].min(1)
+        for i in np.argsort(-np.abs(sole))[:3]:
+            if abs(sole[i]) > 0.08:
+                add_check(int(fr[i]), f"{roles[t]} lowest foot {sole[i] * 100:+.0f} cm from the floor")
+    if len(tids) == 2 and common:                                 # bodies overlapping
+        from . import collide
+        a, b = tids
+        ia = [int(np.flatnonzero(frs[a] == f)[0]) for f in common]
+        ib = [int(np.flatnonzero(frs[b] == f)[0]) for f in common]
+        pen, _ = collide.penetration(collide.points(sk[a]["kp3d"][ia], K), collide.points(sk[b]["kp3d"][ib], K))
+        for i in np.argsort(-pen)[:3]:
+            if pen[i] > 0.03:
+                add_check(int(common[i]), f"bodies overlap {pen[i] * 100:.0f} cm")
+    # fill: spread over the clip
+    rest = budget - len(strips) - len(checks)
+    if rest > 0:
+        ref = common or allf
+        for i in np.linspace(0, len(ref) - 1, rest + 2)[1:-1].astype(int):
+            add_check(ref[i], "spread over the clip")
+    return sorted(strips), sorted(checks)
+
+
+def review(video, sk, roles, fighters, fps, clip_info, findings, model=None, max_images=40, extra_frames=(),
+           log=print, tracks=None, fps_real=None):
+    """Pictures chosen by need (select_review_items): strips for events, single frames for checks; our skeletons
+    drawn, cropped around the fighters. Text-only models get the numbers instead."""
     cfg = load_config()
     model = model or cfg.get("model", DEFAULT_MODEL)
-    common = sorted(set.intersection(*[set(map(int, sk[t]["frames"])) for t in roles])) or \
-        sorted(set(map(int, sk[next(iter(roles))]["frames"])))
-    pick = list(np.linspace(0, len(common) - 1, min(max_frames, len(common))).astype(int))
-    frames = sorted(set(common[i] for i in pick) | {int(f) for f in extra_frames if f in set(common)})[:max_frames + 12]
+    max_images = int(cfg.get("max_images", max_images))
+    cap = cv2.VideoCapture(str(video))
+    size = (int(cap.get(3)) or 1920, int(cap.get(4)) or 1080)
+    cap.release()
+    strips, checks = select_review_items(sk, roles, fps, fps_real or fps, tracks, budget=max_images, size=size)
+    frames = sorted({f for _, trip, _ in strips for f in trip} | {f for f, _ in checks})
     if MODELS.get(model, {}).get("vision"):
         imgs = _read_frames(video, frames)
+        h, w = next(iter(imgs.values())).shape[:2] if imgs else (1080, 1920)
         content = [{"type": "text", "text": REVIEW_TASK.format(fighters=fighters_text(fighters), clip_info=clip_info,
                                                                pipeline_findings=findings)}]
-        for f in frames:
-            if f in imgs:
-                im = _draw_skeletons(imgs[f].copy(), sk, roles, f)
-                content.append({"type": "text", "text": f"Frame {f} (t = {f / fps:.2f} s):"})
-                content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(im)}})
+        for f, why in checks:
+            if f not in imgs:
+                continue
+            x1, y1, x2, y2 = _crop_box(sk, roles, [f], w, h, tracks)
+            im = _draw_skeletons(imgs[f].copy(), sk, roles, f)[y1:y2, x1:x2]
+            content.append({"type": "text", "text": f"CHECK picture F{f} (frame {f}, t = {f / fps:.2f} s; selected because: {why}):"})
+            content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(im, width=896)}})
+        for n, (mid, trip, why) in enumerate(strips, 1):
+            if not all(f in imgs for f in trip):
+                continue
+            x1, y1, x2, y2 = _crop_box(sk, roles, trip, w, h, tracks)
+            parts = []
+            for lab, f in zip(("BEFORE", "MOMENT", "AFTER"), trip):
+                im = _draw_skeletons(imgs[f].copy(), sk, roles, f)[y1:y2, x1:x2]
+                th = max(30, im.shape[0] // 14)
+                im = cv2.copyMakeBorder(im, th, 0, 4, 4, cv2.BORDER_CONSTANT, value=(25, 25, 25))
+                cv2.putText(im, f"{lab}  frame {f}", (10, int(th * 0.75)), cv2.FONT_HERSHEY_SIMPLEX, th / 40, (255, 255, 255), 2)
+                parts.append(im)
+            hh = min(p_.shape[0] for p_ in parts)
+            strip = np.hstack([cv2.resize(p_, (int(p_.shape[1] * hh / p_.shape[0]), hh)) for p_ in parts])
+            content.append({"type": "text", "text": f"STRIP picture S{n} (frames {trip[0]} | {trip[1]} | {trip[2]}; "
+                                                    f"selected because: {why}):"})
+            content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(strip, width=1500)}})
     else:
         content = REVIEW_TEXT_ONLY.format(fighters=fighters_text(fighters), clip_info=clip_info,
                                           table=_numbers_table(sk, roles, frames))
     ans, usage, raw = chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}], model=model)
-    log(f"      LLM review ({model}): {len(frames)} frames, {len(ans.get('events', []))} events, "
-        f"cost ${cost_usd(usage, model):.3f}")
-    return ans, dict(usage=usage, model=model, frames=frames, raw=raw[:40000], prompt_version=PROMPT_VERSION)
+    ans = _strips_to_events(ans)
+    log(f"      LLM review ({model}): {len(checks)} check pictures + {len(strips)} strips, "
+        f"{len(ans.get('events', []))} events, cost ${cost_usd(usage, model):.3f}")
+    return ans, dict(usage=usage, model=model, checks=checks, strips=[(m, t, w_) for m, t, w_ in strips], raw=raw[:40000],
+                     prompt_version=PROMPT_VERSION)
+
+
+def _strips_to_events(ans):
+    """Strip answers -> the events list + per-frame feet entries the rest of the code expects."""
+    ev = list(ans.get("events", []))
+    frames = list(ans.get("frames", []))
+    for st in ans.get("strips", []) or []:
+        f = st.get("frame")
+        if f is None:
+            continue
+        if st.get("what") == "punch" and st.get("punch"):
+            ev.append(dict(type="punch", frame=f, by=st.get("by"), hand=st.get("hand"), punch=st.get("punch"),
+                           target=st.get("target") or "head", outcome=st.get("outcome"), confidence=st.get("confidence")))
+        elif st.get("what") == "knockdown":
+            ev.append(dict(type="knockdown", frame=f, who=st.get("who"), first_contact=st.get("first_contact"),
+                           confidence=st.get("confidence")))
+        frames.append({"frame": f, "athlete": {"feet": st.get("athlete_feet")}, "opponent": {"feet": st.get("opponent_feet")}})
+    ans["events"], ans["frames"] = ev, frames
+    return ans
 
 
 def _numbers_table(sk, roles, frames):

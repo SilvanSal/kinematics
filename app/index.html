@@ -194,6 +194,8 @@
     <div class="field"><label>API key <span style="color:var(--muted);font-weight:400">(platform.deepseek.com, API keys; stored only on this computer)</span></label>
       <input type="text" id="aikey" placeholder="sk-..." autocomplete="off" style="font-family:ui-monospace,Consolas,monospace"><div class="hint" id="aikeyhint"></div></div>
     <div class="field"><label>Model</label><div id="aimodels"></div></div>
+    <div class="field"><label>Pictures per clip (cost cap)</label>
+      <input type="text" id="aimax" style="max-width:120px"><div class="hint">8-120. Pictures are chosen by need: event strips (before | moment | after) and checks where our 3D may be wrong. About 40 pictures cost roughly $0.01-0.03 with deepseek-flash.</div></div>
   </div>
   <div class="dlg-f"><button class="btn ghost" onclick="document.getElementById('dlg').close()">Cancel</button><button class="btn primary" id="aisave">Save</button></div>
 </dialog>
@@ -379,11 +381,12 @@ $('#aiset').onclick = async () => {
   $('#aikey').value = ''; $('#aikeyhint').textContent = AI.has_key ? `A key is saved (${AI.key_hint}). Leave empty to keep it.` : 'No key saved yet.';
   $('#aimodels').innerHTML = AI.models.map(m => `<label class="model"><input type="radio" name="aimodel" value="${m.id}" ${m.id === AI.model ? 'checked' : ''}>
     <div><b>${m.id}</b><span>${esc(m.label)} · $${m.price_in} / $${m.price_out} per 1M tokens (in / out)</span></div></label>`).join('');
+  $('#aimax').value = AI.max_images || 40;
   $('#dlg').showModal();
 };
 $('#aisave').onclick = async () => {
   const model = document.querySelector('input[name=aimodel]:checked')?.value;
-  await fetch('/api/llm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: $('#aikey').value.trim() || null, model }) });
+  await fetch('/api/llm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: $('#aikey').value.trim() || null, model, max_images: parseInt($('#aimax').value) || null }) });
   $('#dlg').close(); loadAI();
 };
 window.llmCheck = async id => {

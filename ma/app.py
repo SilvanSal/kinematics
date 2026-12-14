@@ -300,6 +300,7 @@ def get_suggestions(clip: str):
 class LlmConfig(BaseModel):
     api_key: str | None = None
     model: str | None = None
+    max_images: int | None = None
 
 
 @app.get("/api/llm")
@@ -307,7 +308,7 @@ def llm_config():
     from . import llm as LLM
     cfg = LLM.load_config()
     key = cfg.get("api_key") or ""
-    return {"model": cfg.get("model", LLM.DEFAULT_MODEL), "has_key": bool(key),
+    return {"model": cfg.get("model", LLM.DEFAULT_MODEL), "has_key": bool(key), "max_images": int(cfg.get("max_images", 40)),
             "key_hint": (key[:3] + "…" + key[-4:]) if len(key) > 8 else "",
             "models": [{"id": k, **v} for k, v in LLM.MODELS.items()]}
 
@@ -317,7 +318,8 @@ def set_llm_config(c: LlmConfig):
     from . import llm as LLM
     if c.model and c.model not in LLM.MODELS:
         raise HTTPException(400, "unknown model")
-    LLM.save_config(api_key=(c.api_key or None), model=c.model)
+    LLM.save_config(api_key=(c.api_key or None), model=c.model,
+                    max_images=max(8, min(120, c.max_images)) if c.max_images else None)
     return llm_config()
 
 

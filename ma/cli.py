@@ -356,7 +356,8 @@ def main():
                      f"{tb['factor']:.1f}x faster than the video)" if tb["slow_motion"] else ", real time"))
             extra_ = [h_["frame"] for t_ in roles for h_ in sk[t_].get("hits", [])] + \
                      [k_["frame_start"] for t_ in roles for k_ in sk[t_].get("knockdowns", [])]
-            ans_, meta_ = LLM.review(vp, sk, roles, fi_, fps, info_, findings_, model=args.llm_model, extra_frames=extra_)
+            ans_, meta_ = LLM.review(vp, sk, roles, fi_, fps, info_, findings_, model=args.llm_model, extra_frames=extra_,
+                                     tracks=tracks, fps_real=fps_phys)
             (out / "llm_review.json").write_text(json.dumps(dict(answer=ans_, **meta_), default=str, indent=1), encoding="utf-8")
             summary_ = LLM.apply_review(sk, roles, ans_, fps)
             sugg_ = LLM.suggestions_to_labels(ans_, fps)
