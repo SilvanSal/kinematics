@@ -19,6 +19,8 @@
   .mark { position:absolute; top:0; transform:translateX(-50%); font-size:11px; font-weight:700; padding:1px 4px; border-radius:4px; background:#2a3440; cursor:pointer; white-space:nowrap; }
   .mark.opp { top:auto; bottom:-2px; background:#3a2a20; color:var(--opp); }
   .mark.fw { top:auto; bottom:-2px; background:#1f2b22; color:#8fe39c; font-weight:600; }
+  .mark.hit { top:-14px; background:#5a1d1d; color:#ffb4b4; }
+  .mark.kd { top:-14px; background:#b01818; color:#fff; }
   .ev { display:flex; justify-content:space-between; padding:4px 6px; border-radius:5px; cursor:pointer; }
   .ev:hover { background:#262d36; } .ev.active { background:#3a3520; color:var(--hl); }
   .tok { font-weight:700; color:var(--accent); width:28px; display:inline-block; }
@@ -506,8 +508,20 @@ const fmt = (v, d = 2) => v === undefined || v === null ? '–' : (+v).toFixed(d
 const PNAME = { peak_fist_speed_fit:['Fist speed','m/s',1], time_to_extension:['Out','ms',0], return_time:['Back','ms',0], elbow_at_extension:['Elbow','°',0],
   pelvis_rotation_markers:['Hip turn','°',0], chest_rotation:['Chest turn','°',0], shoulder_lead_ms:['Shoulder lead','ms',0], guard_drop_m:['Guard drop','cm',0],
   com_margin_at_extension:['Balance margin','cm',0] };
+function eventsCard(){
+  // knockdowns + landed hits of both fighters (clickable)
+  const rows = [];
+  for (const p of data.people){
+    for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> ${p.role} - ${k.parts.join(', ')}`]);
+    for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `💥 ${p.role}: ${h.hand === 'l' ? 'left' : 'right'} glove -> ${h.target} (${h.glove_speed} m/s, head moved ${h.head_shift_cm} cm)`]);
+  }
+  if (!rows.length) return '';
+  rows.sort((a, b) => a[0] - b[0]);
+  return `<h2>Hits and knockdowns</h2><div class="card">${rows.map(([f, txt]) => `<div class="ev" data-t="${f / data.fps}" style="cursor:pointer"><span>${txt}</span><span class="muted">${(f / data.fps).toFixed(2)} s</span></div>`).join('')}
+    <div class="muted" style="margin-top:4px">Hits: glove arrives fast and the target reacts (thresholds provisional until outcome labels exist).</div></div>`;
+}
 function renderAnalysis(a){
-  const el = $('#pane_a'); if (!a){ el.innerHTML = '<p class="muted">No analysis for this clip.</p>'; return; }
+  const el = $('#pane_a'); if (!a){ el.innerHTML = eventsCard() || '<p class="muted">No analysis for this clip.</p>'; el.querySelectorAll('[data-t]').forEach(x => x.onclick = () => seek(+x.dataset.t)); return; }
   const ex = list => (list || []).map(x => `<span class="ex" data-t="${x.frame / data.fps}">${x.label} ${x.t}s</span>`).join('');
   const finding = (x, good) => { const st = x.status === 'found' ? (good ? 'good' : 'found') : x.status === 'watch' ? 'watch' : x.status === 'skipped' ? 'skip' : null;
     if (!st) return ''; const lab = { good:'yes', found:'found', watch:'watch', skip:'n/a' }[st];
@@ -517,7 +531,7 @@ function renderAnalysis(a){
       (!good && x.why && st !== 'skip' ? `<div class="muted">${x.why}</div>` : '') + (!good && x.cue && st !== 'skip' ? `<div style="margin-top:3px">💬 <i>${x.cue}</i></div>` : '') +
       (x.examples?.length ? `<div style="margin-top:4px">${ex(x.examples)}</div>` : '') + '</div>'; };
   const o = a.overview, cons = a.consistency, dq = a.data_quality;
-  el.innerHTML = `
+  el.innerHTML = eventsCard() + `
     <h2>Overview</h2><div class="card">${o.punches} punches in ${o.duration_s}s · <b>${o.punches_per_min}</b>/min · ${Math.round((o.head_share||0)*100)}% to the head<br>
       ${Object.entries(o.mix).map(([k,v]) => `<div style="display:flex;gap:6px;align-items:center"><span style="width:92px">${k}</span><div class="bar" style="flex:1"><i style="width:${Math.round(v/o.punches*100)}%"></i></div><span class="muted">${v}</span></div>`).join('')}
       <div class="muted" style="margin-top:4px">${o.combos} combinations · ${Math.round(o.share_in_combos*100)}% of punches in combos · top: ${o.top_sequences.map(s => s.seq + ' (' + s.n + ')').join(', ')}</div></div>
@@ -680,6 +694,16 @@ async function loadClip(name){
   const fs = a.footwork_summary;
   $('#fw').innerHTML = fs ? `<div class="muted">stance: ${Object.entries(fs.stance_share).filter(([k,v])=>v>0.02).map(([k,v])=>k+' '+Math.round(v*100)+'%').join(', ')}<br>${fs.n_steps} steps · ${fs.n_pivots} pivots · ${fs.n_switches} stance switches<br>stance width ${fs.stance_width_leg} leg lengths</div>` : '<span class="muted">-</span>';
   const tl = $('#timeline'); tl.querySelectorAll('.mark,.qa').forEach(m=>m.remove());
+  // hits (glove arrived fast and the target reacted) and knockdowns, both fighters
+  data.people.forEach(p => {
+    const who = p.role === 'athlete' ? 'A' : 'O';
+    (p.hits || []).filter(h => h.outcome === 'landed').forEach(h => { const m = document.createElement('div'); m.className = 'mark hit';
+      m.textContent = `💥${who}`; m.title = `${p.role}: ${h.hand === 'l' ? 'left' : 'right'} glove -> ${h.target}, ${h.glove_speed} m/s, head moved ${h.head_shift_cm} cm (provisional)`;
+      m.style.left = pos(h.frame / data.fps); m.onclick = () => seek(h.frame / data.fps); tl.appendChild(m); });
+    (p.knockdowns || []).forEach(k => { const m = document.createElement('div'); m.className = 'mark kd';
+      m.textContent = `KD ${who}`; m.title = `${p.role}: ${k.kind} - ${k.parts.join(', ')}`;
+      m.style.left = pos(k.frame_start / data.fps); m.onclick = () => seek(k.frame_start / data.fps); tl.appendChild(m); });
+  });
   data.people.filter(p => p.role==='athlete').forEach(p => (p.footwork||[]).forEach(e => { const m = document.createElement('div'); m.className = 'mark fw'; m.textContent = e.token; m.title = `${e.label}: ${e.detail}`; m.style.left = pos(e.frame_start/data.fps); m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
   data.people.forEach(p => p.events.forEach(e => { const m = document.createElement('div'); m.className = 'mark' + (p.role==='opponent'?' opp':''); m.textContent = e.token; m.style.left = pos(e.frame_peak/data.fps); m.onclick = ()=>seek(e.frame_start/data.fps); tl.appendChild(m); }));
   data.people.filter(p => p.qa).forEach(p => [...p.qa.flagged.map(f => [f, '#e5484d']), ...p.qa.repaired.map(f => [f, '#f5a524'])].forEach(([f, col]) => {

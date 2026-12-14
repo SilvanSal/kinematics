@@ -268,6 +268,18 @@ def main():
             sk[tid]["knockdowns"] = KD.detect(sk[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps, sk[tid]["frames"])
             for e_ in sk[tid]["knockdowns"]:
                 print(f"      {e_['kind'].upper()}: {role} at {e_['t_start']:.2f} s ({', '.join(e_['parts'])})")
+    # hits: a glove arriving fast at the opponent's head / torso, and what it did to him (provisional thresholds)
+    if args.backend == "sam3d" and len(roles) == 2:
+        from . import impacts as IMP, pose3d_sam as _psh
+        (ta, ra), (tb, rb) = list(roles.items())
+        for x_, y_, r_ in ((ta, tb, ra), (tb, ta, rb)):
+            sk[x_]["hits"] = IMP.detect(sk[x_]["kp3d"][:, :70], sk[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps,
+                                        sk[x_]["frames"], sk[y_]["frames"],
+                                        kp2dA=sk[x_].get("kp2d"), kp2dB=sk[y_].get("kp2d"))
+            for h_ in sk[x_]["hits"]:
+                if h_["outcome"] == "landed":
+                    print(f"      HIT {r_} {h_['t']:.2f} s: {'left' if h_['hand'] == 'l' else 'right'} glove -> {h_['target']}"
+                          f" ({h_['glove_speed']:.0f} m/s, head moved {h_['head_shift_cm']:.0f} cm)")
     # overlay for the Labels tab: final 3D drawn onto the video from the solved TV camera
     if cam_ is not None:
         from . import chaincheck as _CC

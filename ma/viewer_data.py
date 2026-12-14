@@ -18,9 +18,10 @@ MHR_PY = ROOT / ".venv-mhr" / "Scripts" / "python.exe"
 def export_glb(person_sk, out_path, fps, lod=3):
     """MHR params of one tracked person -> animated skinned .glb (runs in the py3.12 MHR env)."""
     npz = out_path.with_suffix(".npz")
-    # body shape: ALWAYS the athletic template (SAM's per-person shape estimate looks soft/fat on broadcast footage);
-    # size comes from the fighter's known height via the skeleton the mesh is aligned to
-    ident = np.load(ROOT / "models" / "mhr" / "athletic_identity.npy").astype(np.float32)
+    # body shape: the fighter's OWN build as estimated by SAM 3D Body (median over the clip), at his real height
+    # (the skeleton the mesh is aligned to is scaled to the known height). The generic "athletic" template looked
+    # soft / fat (user, 2026-12-14) and is no longer used.
+    ident = np.asarray(person_sk["shape"], np.float32).reshape(-1)
     np.savez(npz, model_parameters=person_sk["mhr_params"].astype(np.float32), identity_coeffs=ident)
     r = subprocess.run([str(MHR_PY), str(ROOT / "tools" / "mhr_glb.py"), str(npz), str(out_path),
                         "--fps", str(fps), "--lod", str(lod)], capture_output=True, text=True)
@@ -141,6 +142,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
                  combos=[{k: c[k] for k in ("tokens", "gaps_ms", "t_start", "t_end")} for c in combos_by_tid[tid]])
         if s.get("knockdowns"):
             p["knockdowns"] = s["knockdowns"]
+        if s.get("hits"):
+            p["hits"] = s["hits"]
         if s.get("proj2d") is not None:
             p["proj2d"] = s["proj2d"]          # MHR70 joints in each frame of the video (0..1 image coords)
         p["unclassified"] = [{k: r[k] for k in ("hand", "frame_start", "frame_peak", "frame_end", "reasons")}
