@@ -35,7 +35,7 @@ MODELS = {
                             price_in=0.66, price_out=1.98),
 }
 DEFAULT_MODEL = "deepseek-flash"
-PROMPT_VERSION = "2026-12-14.2"
+PROMPT_VERSION = "2026-12-14.3"
 
 
 # ---------------------------------------------------------------------------------------------- config / client
@@ -182,12 +182,21 @@ Rules:
 FIND_TASK = """TASK: FIND THE FIGHTERS. In these frames our person tracker lost one or both fighters (they are hidden
 behind the other fighter or the referee, partly out of the picture, or lying on the canvas).
 Fighters: {fighters}
+
+WHO IS WHO - the most important part. The first picture(s), "REF", are frames where we know for sure who is who:
+the athlete has a box labelled ATHLETE, the opponent a box labelled OPPONENT. First study both fighters in REF and
+describe how to tell them apart (trunks colour and pattern, shoes, skin tone, hair, build, headgear). Then, in every
+frame, identify each fighter by that APPEARANCE - never by position: fighters swap sides, fall and turn around.
+The position hints we give are only where our tracker saw him last and can be wrong. If you cannot tell who is who
+in a frame, set "identity": "unsure" for that fighter and do not guess.
 For EVERY frame return where each fighter is, even if only partly visible.
 
 Answer format:
-{{"frames": [
+{{"appearance": {{"athlete": "<how to recognise him>", "opponent": "<how to recognise him>"}},
+"frames": [
   {{"frame": <frame number>,
     "athlete":  {{"visible": "full|partial|hidden|absent", "box": [x1, y1, x2, y2] or null,
+                 "identity": "sure|unsure", "seen": "<what you see that shows it is him, e.g. red trunks, white shoes>",
                  "posture": "standing|crouching|kneeling|sitting|lying|falling|unclear", "note": "..."}},
     "opponent": {{ same fields }} }}
 ]}}
@@ -270,6 +279,91 @@ def fighters_text(info):
 
 
 # ---------------------------------------------------------------------------------------------- FIND
+def _iou(a, b):
+    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
+    x2, y2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+def reference_frames(tracks, roles, n_ref=2, min_conf=0.5):
+    """Frames where we are sure who is who: both fighters tracked, keypoints confident, boxes apart and large.
+    One near the start and one later (appearance from two moments)."""
+    ids = list(roles)
+    if len(ids) != 2:
+        return []
+    A, B = tracks[ids[0]], tracks[ids[1]]
+    ia = {int(f): i for i, f in enumerate(A["frames"])}
+    ib = {int(f): i for i, f in enumerate(B["frames"])}
+    cands = []
+    for f in sorted(set(ia) & set(ib)):
+        ba, bb = np.asarray(A["boxes"][ia[f]], float), np.asarray(B["boxes"][ib[f]], float)
+        ca = float(np.mean(np.asarray(A["kp"][ia[f]])[:, 2]))
+        cb = float(np.mean(np.asarray(B["kp"][ib[f]])[:, 2]))
+        if min(ca, cb) < min_conf or _iou(ba, bb) > 0.05:
+            continue
+        size = min(ba[3] - ba[1], bb[3] - bb[1])
+        cands.append((f, size * min(ca, cb)))
+    if not cands:
+        return []
+    fr = np.array([c[0] for c in cands])
+    sc = np.array([c[1] for c in cands])
+    out = []
+    for part in np.array_split(np.arange(len(fr)), n_ref):
+        if len(part):
+            out.append(int(fr[part[np.argmax(sc[part])]]))
+    return out
+
+
+def _reference_image(img, tracks, roles, frame, fighters):
+    """Frame with both fighters boxed and labelled ATHLETE / OPPONENT (+ name)."""
+    im = img.copy()
+    for tid, role in roles.items():
+        t = tracks[tid]
+        i = list(map(int, t["frames"])).index(frame)
+        x1, y1, x2, y2 = [int(v) for v in t["boxes"][i]]
+        col = (255, 255, 255) if role == "athlete" else (0, 215, 255)       # white / yellow: not trunk colours
+        cv2.rectangle(im, (x1, y1), (x2, y2), col, 4)
+        name = (fighters.get(role) or {}).get("name") or ""
+        cv2.putText(im, f"{role.upper()} {name}".strip(), (x1, max(30, y1 - 12)), cv2.FONT_HERSHEY_SIMPLEX, 1.1,
+                    (0, 0, 0), 6, cv2.LINE_AA)
+        cv2.putText(im, f"{role.upper()} {name}".strip(), (x1, max(30, y1 - 12)), cv2.FONT_HERSHEY_SIMPLEX, 1.1,
+                    col, 2, cv2.LINE_AA)
+    return im
+
+
+def gate_boxes(boxes, sure, tracks, roles, h, w, log=print):
+    """Reject AI boxes that cannot be right: on top of the OTHER fighter's tracked box in that frame (the AI took
+    the wrong man - happened on Ali-Frazier after the knockdown), both fighters' boxes on the same spot, or the AI
+    itself unsure who it is."""
+    other = {r: [t for t, rr in roles.items() if rr != r] for r in roles.values()}
+    tbox = {}
+    for tid, role in roles.items():
+        t = tracks[tid]
+        tbox[role] = {int(f): np.asarray(t["boxes"][i], float) for i, f in enumerate(t["frames"])}
+    out, why = {r: {} for r in boxes}, {"on the other fighter": 0, "both on one spot": 0, "unsure who": 0}
+    for role, bb in boxes.items():
+        orole = "opponent" if role == "athlete" else "athlete"
+        for f, b in bb.items():
+            if not sure.get(role, {}).get(f, True):
+                why["unsure who"] += 1
+                continue
+            ob = tbox.get(orole, {}).get(f)
+            if ob is not None and _iou(b, ob) > 0.3:
+                why["on the other fighter"] += 1
+                continue
+            ab = boxes.get(orole, {}).get(f)
+            if ab is not None and _iou(b, ab) > 0.6:
+                why["both on one spot"] += 1
+                continue
+            out[role][f] = b
+    rej = {k: v for k, v in why.items() if v}
+    if rej:
+        log(f"      LLM find: rejected boxes {rej}")
+    return out, rej
+
+
 def find_fighters(video, tracks, roles, fighters, fps, model=None, max_frames=24, log=print):
     """Ask where the selected fighters are in frames where our tracker lost them. Returns
     {role: {frame: [x1, y1, x2, y2] in pixels}} (only frames the model could place) + usage info."""
@@ -287,15 +381,22 @@ def find_fighters(video, tracks, roles, fighters, fps, model=None, max_frames=24
         return {}, {}
     pick = sorted(set(np.linspace(0, len(missing) - 1, min(max_frames, len(missing))).astype(int)))
     frames = [missing[i] for i in pick]
-    imgs = _read_frames(video, frames)
+    refs = reference_frames(tracks, roles)
+    imgs = _read_frames(video, frames + refs)
     content = [{"type": "text", "text": FIND_TASK.format(fighters=fighters_text(fighters))}]
     h, w = next(iter(imgs.values())).shape[:2] if imgs else (1080, 1920)
+    for f in refs:
+        if f in imgs:
+            content.append({"type": "text", "text": f"REF (frame {f}) - who is who, for sure:"})
+            content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(
+                _reference_image(imgs[f], tracks, roles, f, fighters), width=1100)}})
     for f in frames:
         if f in imgs:
             content.append({"type": "text", "text": f"Frame {f} - hint: {_position_hint(tracks, roles, f, w)}:"})
             content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(imgs[f])}})
     ans, usage, raw = chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}], model=model)
     out = {"athlete": {}, "opponent": {}}
+    sure = {"athlete": {}, "opponent": {}}
     for fr in ans.get("frames", []):
         for role in ("athlete", "opponent"):
             r = fr.get(role) or {}
@@ -304,9 +405,16 @@ def find_fighters(video, tracks, roles, fighters, fps, model=None, max_frames=24
                 x1, y1, x2, y2 = [float(v) for v in b]
                 if 0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1:
                     out[role][int(fr["frame"])] = [x1 * w, y1 * h, x2 * w, y2 * h]
-    log(f"      LLM find ({model}): {len(frames)} frames asked, boxes for athlete {len(out['athlete'])}, "
-        f"opponent {len(out['opponent'])}, cost ${cost_usd(usage, model):.3f}")
-    return out, dict(usage=usage, model=model, frames=frames, raw=raw[:20000], prompt_version=PROMPT_VERSION)
+                    sure[role][int(fr["frame"])] = r.get("identity", "sure") != "unsure"
+    asked = {r: len(v) for r, v in out.items()}
+    out, rejected = gate_boxes(out, sure, tracks, roles, h, w, log=log)
+    log(f"      LLM find ({model}): {len(frames)} frames + {len(refs)} reference, boxes kept for athlete "
+        f"{len(out['athlete'])}/{asked['athlete']}, opponent {len(out['opponent'])}/{asked['opponent']}, "
+        f"cost ${cost_usd(usage, model):.3f}")
+    if ans.get("appearance"):
+        log(f"      LLM find: how to tell them apart: {ans['appearance']}")
+    return out, dict(usage=usage, model=model, frames=frames, refs=refs, appearance=ans.get("appearance"),
+                     rejected=rejected, raw=raw[:20000], prompt_version=PROMPT_VERSION)
 
 
 def add_boxes_to_tracks(tracks, roles, boxes, fps, max_gap_s=1.5):
