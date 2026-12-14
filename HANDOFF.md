@@ -1,10 +1,59 @@
 # HANDOFF: state of the project and what to do next
 
-*Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-13 (afternoon).*
+*Keep this file current. Any Claude session/account can continue from here. Last update: 2026-12-14 (late evening).*
 
-## 00. READ FIRST (2026-12-14 evening): docs/REVIEW_2026-12-14.md - step back, before/after, rules
-Rule: a change stays only if `python -m ma.bench` is better on one clip and not worse on any (ground truth first:
-data/labels/<clip>.json punches, <clip>.feet.json foot clicks). Next: suite runner + simple/full switch, user labels.
+## 00. CURRENT STATE + NEXT (2026-12-14 late evening) - start here
+Full step-back review with before/after tables: **docs/REVIEW_2026-12-14.md**.
+**Rule from now on:** a change stays only if `python -m ma.bench` is better on at least one clip and not worse on
+any - judged against GROUND TRUTH first (user labels), stand-in numbers (px off the video, % feet in the air,
+overlaps) second. We went in circles for two days because every fix was judged on stand-ins that pull against
+each other, on one clip at a time.
+
+### State (both clips re-run tonight, commit 584bc21 + later)
+- Chain: tracking (+ backwards re-joining) -> speed curve -> [AI FIND] -> SAM 3D Body -> refine -> camera comp ->
+  ring fit / estimated floor (`raise_floor`: floor moves, not the bodies) -> placement -> smoothing (real time) ->
+  local no-overlap -> QA -> no-overlap -> **leg IK** (`ma/legik.py`: feet on the floor, never below, legs stay out
+  of the other fighter) -> analysis on motion resampled to REAL time along the speed curve (`timebase.warp`) ->
+  hits / knockdowns / punches / footwork / analytics -> body build from the **tale of the tape** (`ma/bodyshape.py`)
+  -> viewer. [AI REVIEW] at the end.
+- Benchmark (data/bench_history.jsonl, first entry): Tyson video 29/36 px, feet in the air 41/24 %, never below,
+  overlap 0, labels: punch found 3/6, right type 2/6, landed hit 3/6. Ali-Frazier video 20/20 px, in the air
+  35/29 %, never below, overlap 32/1438, no labels yet.
+- AI check (DeepSeek Flash, key in data/llm_config.json, < 1 cent per clip): identity now right (reference
+  picture with both fighters labelled, appearance not position, gate rejects boxes on the other fighter).
+  Reasoning is OFF (it used the whole answer budget). Review: good at identity / knockdowns / "skeleton wrong"
+  (flags Ali lying after the knockdown: our 3D there is wrong), useless for feet on old film (apron hides them),
+  punch answers generic (uniform confidence, no types) -> turn reasoning ON (low) for the REVIEW step only.
+- Viewer: speed buttons incl. 'real time x' (follows the speed curve; the x field scales it, saved per clip),
+  Labels tab: punches (keys J C H K U I, B body, N not a punch; outcome 1 landed / 2 blocked / 3 missed),
+  **Feet on the floor** mode, larger video (V), full screen (G), stick figure on/off (X).
+- App: start with the desktop shortcut or `.venv\Scripts\python -m ma.app` (it was run in a terminal tab tonight).
+
+### USER to do (ground truth - the bottleneck)
+1. **Label punches** for Ali-Frazier and complete Tyson: type, glove, target, outcome (landed / blocked / missed).
+   Label EVERY punch in a stretch (unlabelled = "not a punch").
+2. **Foot labels WITH TIME:** Labels tab -> "Feet on the floor", play at 1/4x, **hold key 1 for as long as the LEFT
+   foot stays on the floor, key 2 for the RIGHT foot**, let go when it lifts - so every contact is an interval
+   (start + duration), not a click. One pass per fighter (O switches). Playing over a stretch again overwrites it.
+   Saved to data/labels/<clip>.feet.json; scored by ma/bench.py (truly down but floating / sinking / sliding /
+   does the pipeline's own contact detection agree).
+3. Later: own phone training videos (the real target) into the test set.
+
+### CLAUDE to do (in this order)
+1. **Test-set runner** (`python -m ma.bench --rerun`): one command re-analyses every clip of the test set
+   (data/bench_suite.json: clip, video, fighters, athlete/opponent track ids, time base) with the current code,
+   then prints the benchmark table with history and the difference to the previous entry; ~1 h on the laptop,
+   overnight. Test set: Tyson (TV), Ali-Frazier (old film, speed-ramped slow motion), pexels_7187515 (one person,
+   gym - the day-one '55-105' clip that looked nearly perfect), one more stock clip, later the user's phone videos.
+   Videos are moved to out/<clip>/video.mp4 by the app - the runner must copy them back.
+2. **Step switches + ablation** (`--profile simple|full|-<step>`): every fancy step (ring fit, floor, leg IK,
+   no-overlap, smoothing, AI check, ...) can be switched off; the runner compares simple vs full on the whole set.
+   Answers whether the day-one version was better or the clip just easier. A step that does not earn its place on
+   the benchmark goes.
+3. AI REVIEW with reasoning on (low) + compare its punch suggestions with the user's labels in the benchmark.
+4. Punch detection tuned against the labels (`ma/learn_punches.py`), not by hand.
+5. Open: 3D of a fighter lying on the canvas (Ali after the knockdown, AI-boxed frames: SAM fails), Tyson ring edge
+   in the Corona corner (37 % "outside the ropes"), trunk-colour words (called Frazier's pale green "red").
 
 ## 0. MASTER PLAN (user-confirmed order, 2026-12-13 evening) — execute top to bottom, commit + push after each
 1. ✅ v1 DONE **Per-clip optimisation** (`ma/refine.py`, ~6 min/531 frames on RTX 2000): jitter (joint acc median 27→6),
