@@ -1,0 +1,48 @@
+{
+ "_doc": "Published fight-night measurements ('tale of the tape'), inches / pounds as printed. Used by ma/bodyshape.py to fit each fighter's body shape. 'clips' ties a fight to analysed clips; otherwise matched by both fighter names (latest fight).",
+ "fights": [
+  {
+   "fight": "Mike Tyson vs. Peter McNeeley",
+   "date": "1995-08-19",
+   "source": "https://www.spokesman.com/stories/1995/aug/18/mcneeley-survives-the-weigh-in-but-most-think/",
+   "clips": ["yt_0vnOfawuQF4_5-13"],
+   "fighters": {
+    "mike tyson": {"weight_lb": 220, "height_in": 71.5, "reach_in": 71, "chest_in": 43, "chest_expanded_in": 45,
+                   "biceps_in": 16, "forearm_in": 14, "waist_in": 34, "thigh_in": 27, "calf_in": 18, "neck_in": 19.75,
+                   "wrist_in": 8},
+    "peter mcneeley": {"weight_lb": 224, "height_in": 74, "reach_in": 77, "chest_in": 46, "chest_expanded_in": 48,
+                       "biceps_in": 16, "forearm_in": 14, "waist_in": 34, "thigh_in": 27, "calf_in": 21, "neck_in": 19.5,
+                       "wrist_in": 10}
+   }
+  },
+  {
+   "fight": "Joe Frazier vs. Muhammad Ali (Fight of the Century)",
+   "date": "1971-03-08",
+   "source": "https://en.wikipedia.org/wiki/Fight_of_the_Century",
+   "note": "only weight and height published there; girths estimated from weight/height (see bodyshape.py)",
+   "clips": ["yt_isLkzN3d7rA"],
+   "fighters": {
+    "muhammad ali": {"weight_lb": 215, "height_in": 75},
+    "joe frazier": {"weight_lb": 205.5, "height_in": 71.5}
+   }
+  },
+  {
+   "fight": "Muhammad Ali vs. Joe Frazier II",
+   "date": "1974-01-28",
+   "source": "https://en.wikipedia.org/wiki/Muhammad_Ali_vs._Joe_Frazier_II",
+   "fighters": {
+    "muhammad ali": {"weight_lb": 212},
+    "joe frazier": {"weight_lb": 209}
+   }
+  },
+  {
+   "fight": "Muhammad Ali vs. Joe Frazier III (Thrilla in Manila)",
+   "date": "1975-10-01",
+   "source": "https://en.wikipedia.org/wiki/Thrilla_in_Manila",
+   "fighters": {
+    "muhammad ali": {"weight_lb": 224.5},
+    "joe frazier": {"weight_lb": 215.5}
+   }
+  }
+ ]
+}

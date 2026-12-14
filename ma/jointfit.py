@@ -267,6 +267,9 @@ PER_FRAME_KEYS = ("frames", "kp3d", "xyz", "joints", "markers", "kp3d_cam", "joi
 FIT_KEYS = ("global_rot", "body_pose", "hand_pose", "cam_t")
 
 
+MAX_WIN, WIN_OVERLAP = 200, 20
+
+
 def _windows(sk, tids, fps, pad_s=0.3, tol=0.02):
     """Common-frame windows (video frame numbers) around the moments where the two bodies overlap."""
     from . import collide
@@ -293,7 +296,15 @@ def _windows(sk, tids, fps, pad_s=0.3, tol=0.02):
                 out.append(cur)
             cur = [lo, hi]
     out.append(cur)
-    return [(com[lo], com[hi]) for lo, hi in out]
+    # long clinches -> pieces of at most MAX_WIN frames (graphics memory grows with the window; 8 GB ran out on
+    # the 40 s Ali-Frazier clip); pieces overlap a little and are blended like any window edge
+    pieces = []
+    for lo, hi in out:
+        while hi - lo + 1 > MAX_WIN:
+            pieces.append((lo, lo + MAX_WIN - 1))
+            lo += MAX_WIN - WIN_OVERLAP
+        pieces.append((lo, hi))
+    return [(com[lo], com[hi]) for lo, hi in pieces]
 
 
 def _slice(s, idx):
@@ -330,6 +341,8 @@ def fit_local(sk, tids, cam, ring, est, tracks, fps, iters=120, blend=6, log=Tru
         if min(len(i) for i in idxs.values()) < 5:
             continue
         fit(subs, tids, cam, ring, est, tracks, fps, iters=iters, log=False, w=w, match_current=True)
+        import torch
+        torch.cuda.empty_cache()
         for t in tids:
             s, sub, idx = sk[t], subs[t], idxs[t]
             m = len(idx)

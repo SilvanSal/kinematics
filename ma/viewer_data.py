@@ -16,13 +16,12 @@ RIG_MAP = {"l_hip": "l_upleg", "r_hip": "r_upleg", "l_knee": "l_lowleg", "r_knee
 MHR_PY = ROOT / ".venv-mhr" / "Scripts" / "python.exe"
 
 
-def export_glb(person_sk, out_path, fps, lod=3):
+def export_glb(person_sk, out_path, fps, lod=3, identity=None):
     """MHR params of one tracked person -> animated skinned .glb (runs in the py3.12 MHR env)."""
     npz = out_path.with_suffix(".npz")
-    # body shape: the fighter's OWN build as estimated by SAM 3D Body (median over the clip), at his real height
-    # (the skeleton the mesh is aligned to is scaled to the known height). The generic "athletic" template looked
-    # soft / fat (user, 2026-12-14) and is no longer used.
-    ident = np.asarray(person_sk["shape"], np.float32).reshape(-1)
+    # body shape: fitted to the fighter's published measurements (ma/bodyshape.py) when known, else SAM 3D Body's
+    # own estimate (median over the clip). Size: the skeleton the mesh is aligned to is scaled to his real height.
+    ident = np.asarray(person_sk["shape"] if identity is None else identity, np.float32).reshape(-1)
     np.savez(npz, model_parameters=person_sk["mhr_params"].astype(np.float32), identity_coeffs=ident)
     r = subprocess.run([str(MHR_PY), str(ROOT / "tools" / "mhr_glb.py"), str(npz), str(out_path),
                         "--fps", str(fps), "--lod", str(lod)], capture_output=True, text=True)

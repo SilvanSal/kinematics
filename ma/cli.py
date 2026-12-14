@@ -132,13 +132,13 @@ def main():
             stitched[tid_] = m_
     # ---- time base: real time or slow motion (and by how much), from the fastest wrist movements in the image
     from . import timebase as TB
-    tb = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base)
-    fps_phys = fps * tb["factor"]                    # frames per REAL second: every physical value uses this
-    args.time_base = "slowmo" if tb["slow_motion"] else ("realtime" if args.time_base in ("auto", "realtime") else args.time_base)
-    ev_ = tb["evidence"]
-    print(f"      time base: {'SLOW MOTION x%.1f' % tb['factor'] if tb['slow_motion'] else 'real time'} ({tb['method']}; "
+    tbase = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base)
+    fps_phys = fps * tbase["factor"]                    # frames per REAL second: every physical value uses this
+    args.time_base = "slowmo" if tbase["slow_motion"] else ("realtime" if args.time_base in ("auto", "realtime") else args.time_base)
+    ev_ = tbase["evidence"]
+    print(f"      time base: {'SLOW MOTION x%.1f' % tbase['factor'] if tbase['slow_motion'] else 'real time'} ({tbase['method']}; "
           f"fast wrist movements {ev_['wrist_p95_bh_per_s'] or float('nan'):.1f} body heights/s, real-time fights ~{ev_['reference']})")
-    (out / "timebase.json").write_text(json.dumps(tb, indent=1), encoding="utf-8")
+    (out / "timebase.json").write_text(json.dumps(tbase, indent=1), encoding="utf-8")
     # optional LLM: where are the selected fighters in frames our tracker lost? (e.g. hidden behind the other one)
     llm_added = {}
     if args.llm in ("find", "full"):
@@ -254,10 +254,10 @@ def main():
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
                         CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
+                        if ring_info.get("pseudo"):       # floor only estimated: move the floor, not the bodies
+                            RING.raise_floor(sk, list(roles), ring_info, fps)
                         for t_ in roles:
-                            if ring_info.get("pseudo"):       # floor only estimated: slow floor + nothing below it
-                                RING.floor_follow(sk[t_], fps, name=roles[t_])
-                            else:
+                            if not ring_info.get("pseudo"):
                                 RING.ground_snap(sk[t_], fps, name=roles[t_])
                             RING.no_sink(sk[t_], fps, name=roles[t_])
                         CC.report("feet on the floor", sk, list(roles), cam_, tracks, fps)
@@ -352,8 +352,8 @@ def main():
         try:
             fi_ = LLM.fighters_for_prompt(vp, tracks, roles, fighter_info)
             findings_ = LLM.findings_text(sk, roles, fps)
-            info_ = (f"{vi['n_frames']} frames at {fps:.0f} fps" + (f", SLOW MOTION about x{tb['factor']:.1f} (real time is "
-                     f"{tb['factor']:.1f}x faster than the video)" if tb["slow_motion"] else ", real time"))
+            info_ = (f"{vi['n_frames']} frames at {fps:.0f} fps" + (f", SLOW MOTION about x{tbase['factor']:.1f} (real time is "
+                     f"{tbase['factor']:.1f}x faster than the video)" if tbase["slow_motion"] else ", real time"))
             extra_ = [h_["frame"] for t_ in roles for h_ in sk[t_].get("hits", [])] + \
                      [k_["frame_start"] for t_ in roles for k_ in sk[t_].get("knockdowns", [])]
             ans_, meta_ = LLM.review(vp, sk, roles, fi_, fps, info_, findings_, model=args.llm_model, extra_frames=extra_,
@@ -503,7 +503,7 @@ def main():
                             t_peak=ev["t_peak"], t_end=ev["t_end"], descriptor=ev["descriptor"],
                             confidence=ev["confidence"], quality_flags=ev.get("quality_flags", []))
             ev_ids.append(eid)
-            timed = args.time_base == "realtime"
+            timed = args.time_base != "unknown"          # values are in real time (fps_phys) once the time base is known
             for name, (val, unit) in ev["params"].items():
                 if val is None or (isinstance(val, float) and np.isnan(val)):
                     continue
@@ -523,7 +523,29 @@ def main():
     glbs, rig = None, None
     if args.backend == "sam3d":
         from . import pose3d_sam, viewer_data as VD
-        glbs = {tid: {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps)} for tid, role in roles.items()}
+        from . import bodyshape as BS
+        glbs = {}
+        for tid, role in roles.items():
+            # body build from the fighter's published measurements (tale of the tape), not SAM's picture guess
+            nm, other = ((args.fighter, args.opponent_fighter) if role == "athlete"
+                         else (args.opponent_fighter, args.fighter))
+            h = args.height_m if role == "athlete" else fighter_info.get("opponent", {}).get("height_m")
+            ident = None
+            try:
+                ident, binfo = BS.identity_for(sk[tid], nm, h, clip=vp.stem, other=other,
+                                               work=out / f"shape_basis_{role}.npz")
+            except Exception as e:                  # noqa: BLE001 - never lose the run over the dummy's build
+                print(f"      body build: fit failed ({e}); keeping SAM's estimate")
+                binfo = None
+            if binfo:
+                (out / f"body_shape_{role}.json").write_text(json.dumps(binfo, indent=1), encoding="utf-8")
+                f_, s_ = binfo["fitted"], binfo["sam"]
+                print(f"      body build {role} ({nm}, {binfo['fight']}): waist {s_['waist']:.0f} -> {f_['waist']:.0f} cm "
+                      f"(tape {binfo['target']['waist']:.0f}), chest {f_['chest']:.0f}, weight {f_['weight_kg']:.0f} kg "
+                      f"(tape {binfo['target']['weight_kg']:.0f})")
+            elif ident is None:
+                print(f"      body build {role}: no published measurements for {nm!r}; SAM's estimate")
+            glbs[tid] = {"path": VD.export_glb(sk[tid], out / f"body_{role}.glb", fps, identity=ident)}
         rig = json.loads((out / "body_athlete.rig.json").read_text(encoding="utf-8"))
         names = pose3d_sam.KP_NAMES
     else:
@@ -533,7 +555,7 @@ def main():
              calib=calib, cam_motion=cam_motion, qa=qa_reports, analytics=analytics,
              title=VD.clip_title(vp.stem, args.fighter, args.opponent_fighter),
              names={"athlete": args.fighter, "opponent": args.opponent_fighter},
-             timebase={"slowmo_factor": tb["factor"], "slow_motion": tb["slow_motion"], "method": tb["method"]})
+             timebase={"slowmo_factor": tbase["factor"], "slow_motion": tbase["slow_motion"], "method": tbase["method"]})
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 

@@ -614,39 +614,59 @@ def pseudo_ring(cam, sk, tids):
                 half=3.65, pseudo=True, edges={}, edge_err_cm={})
 
 
-def floor_follow(s, fps, window_s=1.0, log=True, name=""):
-    """Feet on the floor where the floor is only estimated (no canvas visible): (1) the lowest foot point over
-    +-window_s is the floor contact -> a slow vertical correction removes floating without flattening jumps;
-    (2) NOTHING may go below the floor - any body point (a fighter going down, feet in the air) lifts him."""
-    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+def raise_floor(sk, tids, ring, fps, window_s=1.0, log=True):
+    """Estimated floor (no canvas visible): put the floor where the fighters' feet actually stand. Both fighters
+    float by about the same amount when the estimated floor is too low, so the FLOOR is moved, not the bodies:
+    the camera height in the ring frame and every world array shift by one constant -> the picture is unchanged
+    (moving a body vertically, or along the line of sight, cost 7 -> 50-80 px on Ali-Frazier: low film camera).
+    Floor height = median height of the planted feet (frames where the video shows the foot down: image-based
+    contacts, the same measure as the 'planted foot in the air' check), both fighters together."""
+    from scipy.ndimage import minimum_filter1d
     from .pose3d_sam import K
     soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
-    k = s["kp3d"]
-    n = len(k)
     w = max(3, int(2 * window_s * fps) | 1)
-    sole = k[:, soles, 1].min(1)
-    floor = uniform_filter1d(minimum_filter1d(sole, w, mode="nearest"), w, mode="nearest")
-    dy = -floor                                                  # slow: the floor contact goes to height 0
-    d = np.zeros((n, 3))
-    d[:, 1] = dy
-    for key in ("kp3d", "joints", "markers"):
-        if key in s and s[key] is not None and len(s[key]) == n:
-            s[key] = s[key] + d[:, None, :]
-    s["xyz"] = s["kp3d"]
-    shift_cam(s, d)
+    lows = {}
+    for t in tids:
+        k, c_ = sk[t]["kp3d"], sk[t].get("contacts")
+        if c_ is not None and np.asarray(c_).size == 2 * len(k):
+            c_ = np.asarray(c_, bool).reshape(len(k), 2)
+            h = [np.minimum(k[:, K[f"{q}_heel"], 1], k[:, K[f"{q}_big_toe"], 1])[c_[:, j]] for j, q in enumerate("lr")]
+            lows[t] = np.concatenate(h)
+        if t not in lows or len(lows[t]) < 10:           # no contacts: lowest sole point over +-window_s
+            lows[t] = minimum_filter1d(k[:, soles, 1].min(1), w, mode="nearest")
+    c = float(np.median(np.concatenate(list(lows.values()))))
+    for t in tids:
+        s = sk[t]
+        for key in ("kp3d", "joints", "markers"):
+            if key in s and s[key] is not None and len(s[key]) == len(s["kp3d"]):
+                s[key] = s[key] - np.array([0.0, c, 0.0])
+        s["xyz"] = s["kp3d"]
+        if "ring_o" in s:
+            s["ring_o"] = np.asarray(s["ring_o"], float) - np.array([0.0, c, 0.0])
+            s["ring_camera"] = s["ring_o"].tolist()
+    ring["cam_height"] = float(ring["cam_height"] - c)
     if log:
-        print(f"      floor ({name}): slow correction median {np.median(np.abs(dy)) * 100:.0f} cm")
+        per = ", ".join(f"{t}: {np.median(v) * 100:+.0f} cm" for t, v in lows.items())
+        print(f"      floor moved by {c * 100:+.0f} cm (planted feet stood at: {per}); camera now "
+              f"{ring['cam_height']:.2f} m above it, picture unchanged")
+    return c
 
 
 def no_sink(s, fps, log=True, name=""):
-    """Nothing below the floor: if any body point (head, hand, hip of a fighter going down) is below the canvas,
+    """Nothing below the floor: if any body point other than the feet (head, hand, knee, hip of a fighter going
+    down) is below the canvas,
     the fighter is lifted just enough (widened a little in time so he does not pop)."""
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
+    from .pose3d_sam import KP_NAMES
     k = s["kp3d"]
     n = len(k)
-    pts = k[:, :70, 1]
+    foot = ("heel", "toe", "ankle", "foot", "ball", "sole")    # feet dip a few cm in SAM's estimate: not a sink
+    keep = [i for i, nm in enumerate(KP_NAMES[:70]) if not any(f in nm for f in foot)]
+    pts = k[:, keep, 1]
     if "markers" in s and s["markers"] is not None and len(s["markers"]) == n:
-        pts = np.concatenate([pts, s["markers"][..., 1]], 1)
+        mk = [i for i, nm in enumerate(s.get("marker_names", [])) if not any(f in str(nm) for f in foot)]
+        if mk:
+            pts = np.concatenate([pts, s["markers"][:, mk, 1]], 1)
     need = np.maximum(0.0, -pts.min(1))
     if not need.any():
         return

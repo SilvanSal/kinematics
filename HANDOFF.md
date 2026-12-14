@@ -127,6 +127,36 @@ UI: new app (`app/index.html`: job cards with next step, picker with 6 frames, l
 tabs, label mode with big video). Cloud: `cloud/setup_runpod.sh` (untested). Desktop shortcut -> `start_app.cmd`.
 GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALLOC_CONF=expandable_segments.
 
+## 3h. 2026-12-14 (day): slow motion, AI check, Ali-Frazier fixes
+- **Time base computed** (`ma/timebase.py`, user: "auto-detect it by the speed of the movements"): 2D wrist speed
+  in body heights/s, top 5 %; real-time fights ~7.0 bh/s (REF_P95). factor = 7.0 / measured; slow motion if
+  factor >= 1.8 (or >= 1.3 when the title says slow motion). Tyson 7.2 -> real time; Ali-Frazier 2.86 -> x2.45.
+  `fps_phys = fps * factor` goes into knockdowns, hits, events, body params, footwork, analytics; video + viewer
+  keep the video fps. App: speed select (auto / real time / slow motion); viewer HUD shows real time.
+  Written to `out/<clip>/timebase.json`.
+- **Punch detector** without guard gates (style-dependent: Ali's low guard lost every punch); timing gates only
+  in real time. **Tracks re-joined backwards** too (Frazier from frame 4). **Estimated floor**: `ring.floor_follow`
+  + `ring.no_sink` (no body point below the floor; Ali sank when knocked down).
+  **Replaced the same day:** `floor_follow` moved bodies vertically -> 7 -> 51-64 px off the video (also tried along
+  the line of sight: 64-79 px, the low film camera makes the body grow). Now `ring.raise_floor`: the FLOOR moves
+  (camera height + world arrays shift by one constant, picture unchanged) to the median height of the planted feet
+  (image contacts). `no_sink` ignores the feet (SAM's toes dip a few cm; lifting for those cost 30 px, 71 % of frames)
+  -> only acts when a knee/hip/hand/head is below the canvas (Ali going down: 4 % of frames). Ali-Frazier: video 7 px,
+  planted foot in the air 57/43 % -> 46/40 %. No-overlap windows capped at 200 frames (8 GB ran out).
+- **AI check (optional, DeepSeek)** `ma/llm.py`, `docs/LLM_CHECK.md`: FIND (boxes for a fighter the tracker lost,
+  before SAM) and REVIEW (after 3D: feet down, skeleton ok, punches/knockdowns). Pictures chosen by need: event
+  strips BEFORE|MOMENT|AFTER (+-0.08 s real time) + checks where the 3D may be wrong, budget 40. Key stays local
+  (`data/llm_config.json`, git-ignored). Model choice in the app (Flash with images, Pro text only). No real API
+  call made yet (dry runs only: `ma.llm.DRY_RUN_DIR`).
+- **Body build from the tale of the tape** (`ma/bodyshape.py`, `data/tale_of_tape.json`, user: "dummies still fat,
+  they should have the fighter's researched stats"). SAM's build is a picture guess (Tyson's waist 101 cm vs 86 cm
+  real). Now MHR's 45 identity coefficients are fitted (least squares, ~25 s) to the published weight + chest, waist,
+  biceps (x0.94 relaxed), forearm, thigh, calf, neck, at the fighter's real height; girths measured on the mesh like
+  a tape (convex outline of plane cuts). Fights with weight only (Ali-Frazier 1971): girths = ratio x
+  sqrt(weight/height), ratios from the full tapes on file. Bone lengths stay with the video skeleton. Applied right
+  before the .glb export; `out/<clip>/body_shape_<role>.json` keeps target / SAM / fitted numbers.
+  Add new fights to `data/tale_of_tape.json` (inches/pounds as printed, with source).
+
 ## 3f. Ring, GVHMR, collisions, occlusion (2026-12-13, night)
 - **Ring registration** `ma/ring.py` (docs/RING_AND_CAMERA.md): canvas colour under the feet -> canvas mask ->
   upper boundary = far/side edges -> cast onto the floor with the camera model -> far + left + right edge fitted to
@@ -308,6 +338,6 @@ copy their punch protocol for our validation set. TODO: add `trust` + those velo
 - Three analysis modes: Profile / Signature (vs. pros and style cluster) / Weakness (evidence-based).
 - Instructor material first for intentions/cues (tagged fundamental vs. style), science second.
 - Opponent tracked too (movement only) for action→reaction patterns.
-- Time base (real-time vs slow-mo) labelled by user/Claude, not computed.
+- Time base (real-time vs slow-mo) computed from movement speed (`ma/timebase.py`), user can override in the app.
 - 3D model: SAM 3D Body + MHR (user's choice).
 - Git remote: https://github.com/SilvanSal/kinematics (PUBLIC repo, branch main). Commit + push when work is done.
