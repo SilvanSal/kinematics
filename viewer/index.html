@@ -4,41 +4,88 @@
 <meta charset="utf-8">
 <title>Movement Analysis – 3D Viewer</title>
 <style>
-  :root { --bg:#111418; --panel:#1b2027; --text:#e6e8eb; --muted:#8a939e; --accent:#2ea6ff; --opp:#ff8a3d; --hl:#ffd23f; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,Segoe UI,sans-serif; overflow:hidden; }
-  #app { display:grid; grid-template-columns: 1fr 310px; grid-template-rows: 1fr auto; height:100%; }
-  #scene { grid-row:1; grid-column:1; position:relative; }
-  #side { grid-row:1 / span 2; grid-column:2; background:var(--panel); padding:14px; overflow:auto; border-left:1px solid #2a313a; }
-  #bar { grid-row:2; grid-column:1; background:var(--panel); padding:10px 14px; border-top:1px solid #2a313a; }
-  h1 { font-size:15px; margin:0 0 10px; } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 6px; }
-  select,button { background:#262d36; color:var(--text); border:1px solid #38414c; border-radius:6px; padding:5px 9px; font:inherit; cursor:pointer; }
-  button.on { background:var(--accent); border-color:var(--accent); color:#001; }
-  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-  #timeline { position:relative; height:34px; margin-top:8px; }
-  #slider { width:100%; margin:0; position:absolute; top:16px; }
-  .mark { position:absolute; top:0; transform:translateX(-50%); font-size:11px; font-weight:700; padding:1px 4px; border-radius:4px; background:#2a3440; cursor:pointer; white-space:nowrap; }
-  .mark.opp { top:auto; bottom:-2px; background:#3a2a20; color:var(--opp); }
-  .mark.fw { top:auto; bottom:-2px; background:#1f2b22; color:#8fe39c; font-weight:600; }
-  .mark.hit { top:-14px; background:#5a1d1d; color:#ffb4b4; }
-  .mark.kd { top:-14px; background:#b01818; color:#fff; }
-  .ev { display:flex; justify-content:space-between; padding:4px 6px; border-radius:5px; cursor:pointer; }
-  .ev:hover { background:#262d36; } .ev.active { background:#3a3520; color:var(--hl); }
+  :root {
+    --bg:#0e1116; --bg2:#12161c; --panel:#171c23; --card:#1c222b; --line:#262e39; --line2:#323c49;
+    --text:#e8ebef; --soft:#b7c0cb; --muted:#7f8a97; --accent:#3b9eff; --accent-bg:#13263d;
+    --opp:#3ecf8e; --ath:#ff6b6b; --hl:#ffd23f; --ok:#3ecf8e; --warn:#f5b84a; --bad:#ff6b6b;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13.5px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; overflow:hidden; -webkit-font-smoothing:antialiased; }
+  a { color:var(--accent); text-decoration:none; }
+  #app { display:grid; grid-template-columns: 1fr 340px; grid-template-rows: 52px 1fr auto; height:100%; }
+  #app.labelmode { grid-template-columns: minmax(0, 1fr) clamp(340px, 46vw, 900px); }
+  #app { grid-template-columns: minmax(0, 1fr) clamp(280px, 26vw, 360px); }
+  #app.wide { grid-template-columns: minmax(0, 1fr) clamp(340px, 38vw, 640px); }
+  #top { grid-row:1; grid-column:1 / span 2; display:flex; align-items:center; gap:14px; padding:0 16px; background:rgba(14,17,22,.92); border-bottom:1px solid var(--line); }
+  #top .brand { display:flex; align-items:center; gap:9px; font-weight:650; color:var(--text); white-space:nowrap; }
+  #top .brand .logo { width:26px; height:26px; border-radius:8px; display:grid; place-items:center; background:linear-gradient(140deg,#e5484d,#9b1c22); font-size:14px; }
+  #top .sep { width:1px; height:22px; background:var(--line2); }
+  #scene { grid-row:2; grid-column:1; position:relative; min-height:0; min-width:0; overflow:hidden; }
+  #scene canvas { display:block; position:absolute; inset:0; }
+  #side { grid-row:2 / span 2; grid-column:2; background:var(--panel); padding:16px 18px 40px; overflow:auto; border-left:1px solid var(--line); }
+  #bar { grid-row:3; grid-column:1; background:var(--panel); padding:10px 16px 8px; border-top:1px solid var(--line); }
+  h1 { font-size:15px; margin:0 0 10px; }
+  h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:18px 0 8px; font-weight:650; }
+  select,button { background:var(--card); color:var(--text); border:1px solid var(--line2); border-radius:8px; padding:6px 11px; font:inherit; cursor:pointer; }
+  button:hover, select:hover { border-color:#45505e; background:#212833; }
+  button.on { background:var(--accent); border-color:var(--accent); color:#04121f; font-weight:600; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#04121f; font-weight:600; }
+  #clip { max-width:340px; font-weight:600; }
+  .tabs { display:flex; gap:2px; padding:3px; background:var(--bg2); border:1px solid var(--line); border-radius:10px; }
+  .tabs button { border:0; background:none; color:var(--muted); padding:6px 14px; border-radius:7px; font-weight:550; }
+  .tabs button:hover { color:var(--text); background:none; }
+  .tabs button.on { background:var(--card); color:var(--text); box-shadow:inset 0 0 0 1px var(--line2); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .seg { display:inline-flex; border:1px solid var(--line2); border-radius:9px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; border-right:1px solid var(--line2); padding:6px 11px; background:var(--card); }
+  .seg button:last-child { border-right:0; }
+  .seg button.on { background:var(--accent-bg); color:#9ccaff; font-weight:600; }
+  #play { min-width:92px; font-weight:600; }
+  #timeline { position:relative; height:40px; margin-top:10px; }
+  #slider { width:100%; margin:0; position:absolute; top:20px; accent-color:var(--accent); }
+  .mark { position:absolute; top:2px; transform:translateX(-50%); font-size:10.5px; font-weight:700; padding:1px 5px; border-radius:5px; background:#243041; color:#a9cdf5; cursor:pointer; white-space:nowrap; }
+  .mark.opp { top:auto; bottom:-4px; background:#163126; color:var(--opp); }
+  .mark.fw { top:auto; bottom:-4px; background:#1b2620; color:#8fe39c; font-weight:600; }
+  .mark.hit { top:-12px; background:#4a1a1d; color:#ffb4b4; }
+  .mark.kd { top:-12px; background:#c0262d; color:#fff; }
+  .ev { display:flex; justify-content:space-between; gap:8px; padding:5px 8px; border-radius:7px; cursor:pointer; }
+  .ev:hover { background:var(--card); } .ev.active { background:#2e2a16; color:var(--hl); }
   .tok { font-weight:700; color:var(--accent); width:28px; display:inline-block; }
-  .combo { font-family:ui-monospace,monospace; padding:3px 6px; background:#1f2b22; color:#8fe39c; border-radius:4px; margin:3px 0; cursor:pointer; }
-  #hud { position:absolute; left:14px; top:12px; font-size:13px; background:rgba(0,0,0,.55); color:#fff; padding:6px 10px; border-radius:6px; }
-  #punchlabel { position:absolute; left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-weight:800; color:var(--hl); text-shadow:0 2px 8px #000; }
-  #legend { position:absolute; right:12px; bottom:12px; background:rgba(0,0,0,.55); color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.6; }
+  .combo { font-family:ui-monospace,Consolas,monospace; padding:4px 8px; background:#18261e; color:#8fe39c; border-radius:6px; margin:4px 0; cursor:pointer; }
+  #hud { position:absolute; left:14px; top:12px; font-size:12.5px; background:rgba(10,12,16,.72); color:#e8ebef; padding:6px 11px; border-radius:8px; border:1px solid rgba(255,255,255,.06); font-variant-numeric:tabular-nums; }
+  #punchlabel { position:absolute; left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-weight:800; color:var(--hl); text-shadow:0 2px 10px #000; letter-spacing:.5px; }
+  #legend { position:absolute; right:12px; bottom:12px; background:rgba(10,12,16,.72); color:#fff; padding:8px 11px; border-radius:8px; font-size:12px; line-height:1.6; border:1px solid rgba(255,255,255,.06); }
+  #help { position:absolute; left:14px; bottom:12px; font-size:11.5px; color:var(--muted); background:rgba(10,12,16,.6); padding:5px 10px; border-radius:8px; }
   .sw { display:inline-block; width:22px; height:4px; border-radius:2px; vertical-align:middle; margin-right:6px; }
   .muted { color:var(--muted); font-size:12px; }
-  .disp label { display:block; margin:3px 0; font-size:13px; cursor:pointer; } .disp label.sub { margin-left:22px; font-size:12px; color:var(--muted); }
-  .disp select { padding:2px 6px; font-size:12px; }
-  .tabs { display:flex; gap:6px; margin:10px 0 4px; } .tabs button { flex:1; }
-  .card { background:#222831; border-radius:8px; padding:8px 10px; margin:6px 0; }
-  .card h3 { margin:0 0 4px; font-size:13px; } .pill { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px; font-weight:700; margin-left:6px; }
-  .found { background:#3a2020; color:#ff8a80; } .watch { background:#3a3320; color:#f5c451; } .good { background:#1f2b22; color:#8fe39c; } .skip { background:#262d36; color:#8a939e; }
-  .bar { height:6px; background:#2a313a; border-radius:3px; overflow:hidden; margin:4px 0; } .bar > i { display:block; height:100%; background:#2ea6ff; }
-  table.t { width:100%; border-collapse:collapse; font-size:12px; } table.t td, table.t th { padding:2px 4px; border-bottom:1px solid #2a313a; text-align:right; } table.t td:first-child, table.t th:first-child { text-align:left; }
-  .ex { color:#2ea6ff; cursor:pointer; margin-right:6px; font-size:12px; text-decoration:underline; }
+  details.sec { border-top:1px solid var(--line); padding:10px 0 4px; }
+  details.sec > summary { list-style:none; cursor:pointer; font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--soft); font-weight:650; display:flex; align-items:center; gap:8px; }
+  details.sec > summary::before { content:"›"; font-size:15px; color:var(--muted); transition:transform .15s; display:inline-block; width:10px; }
+  details.sec[open] > summary::before { transform:rotate(90deg); }
+  details.sec > summary::-webkit-details-marker { display:none; }
+  details.sec > div { padding-top:8px; }
+  .disp label { display:flex; align-items:center; gap:8px; margin:5px 0; font-size:13px; cursor:pointer; }
+  .disp label.sub { margin-left:24px; font-size:12px; color:var(--muted); }
+  .disp input[type=checkbox] { accent-color:var(--accent); }
+  .disp select { padding:3px 7px; font-size:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; }
+  .card h3 { margin:0 0 5px; font-size:13px; } .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; margin-left:6px; }
+  .found { background:#3a1d1f; color:#ff9a96; } .watch { background:#2d2414; color:#f5c451; } .good { background:#12291f; color:#3ecf8e; } .skip { background:#232a35; color:#8a939e; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin:5px 0; } .bar > i { display:block; height:100%; background:var(--accent); }
+  table.t { width:100%; border-collapse:collapse; font-size:12px; } table.t td, table.t th { padding:3px 4px; border-bottom:1px solid var(--line); text-align:right; } table.t td:first-child, table.t th:first-child { text-align:left; }
+  .ex { color:var(--accent); cursor:pointer; margin-right:6px; font-size:12px; text-decoration:underline; }
+  /* labels */
+  #pane_l .who { display:flex; align-items:center; gap:8px; margin:6px 0 10px; }
+  #pane_l .who button.on { background:var(--accent-bg); border-color:var(--accent); color:#9ccaff; }
+  #lab_wrap { position:relative; margin:4px 0 8px; border-radius:10px; overflow:hidden; background:#000; border:1px solid var(--line); }
+  .lab-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+  .lab-grid button { padding:8px 6px; font-size:12.5px; }
+  .lab-grid button kbd, .lab-out button kbd { font:600 10.5px ui-monospace,Consolas,monospace; color:var(--muted); margin-left:6px; padding:0 4px; border:1px solid var(--line2); border-radius:4px; }
+  .lab-out { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .lab-out button[data-o=landed] { border-color:#5a2a2c; } .lab-out button[data-o=blocked] { border-color:#2a4a6a; } .lab-out button[data-o=missed] { border-color:#3a3f48; }
+  .step { font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:650; margin:14px 0 6px; }
+  #lab_status { color:var(--soft); }
+  #lab_list .ev { border-bottom:1px solid var(--line); border-radius:0; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -47,68 +94,74 @@
 </head>
 <body>
 <div id="app">
-  <div id="scene"><div id="hud"></div><div id="punchlabel"></div><div id="legend"></div></div>
+  <div id="top">
+    <a class="brand" href="/" title="Back to the analyses"><span class="logo">🥊</span>Movement Analysis</a>
+    <span class="sep"></span>
+    <select id="clip" title="Clip"></select>
+    <div class="tabs"><button id="tab_v" class="on">3D view</button><button id="tab_a">Analysis</button><button id="tab_l">Labels</button></div>
+    <span style="flex:1"></span>
+    <select id="cam" title="Camera"><option value="orbit">Camera: free</option><option value="side">Side</option><option value="front">Front</option><option value="back">Behind</option><option value="top">Top</option></select>
+  </div>
+  <div id="scene"><div id="hud"></div><div id="punchlabel"></div><div id="legend"></div>
+    <div id="help">drag: rotate · scroll: zoom · right-drag / Shift+drag / W A S D: move · double-click: centre</div></div>
   <div id="bar">
     <div class="row">
-      <button id="play">▶ Play</button>
-      <button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button>
-      <button id="prev">◀ frame</button><button id="next">frame ▶</button>
-      <span style="flex:1"></span>
-      <select id="cam"><option value="orbit">Camera: free</option><option value="side">Side</option><option value="front">Front</option><option value="back">Behind</option><option value="top">Top</option></select>
+      <button id="play" class="primary">▶ Play</button>
+      <div class="seg"><button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button></div>
+      <div class="seg"><button id="prev" title="previous frame (←)">◀</button><button id="next" title="next frame (→)">▶</button></div>
+      <span class="muted" style="margin-left:6px">💥 hit · KD knockdown · numbers = punches · letters = footwork</span>
     </div>
     <div id="timeline"><input id="slider" type="range" min="0" value="0" step="0.001"></div>
   </div>
   <div id="side">
-    <h1>3D movement viewer</h1>
-    <div class="row"><select id="clip"></select></div>
-    <div class="tabs"><button id="tab_v" class="on">Viewer</button><button id="tab_a">Analysis</button><button id="tab_l">Labels</button></div>
     <div id="pane_l" style="display:none">
-      <p class="muted">Play at ¼× and press a key when a punch reaches <b>full extension</b>:<br>
-        <b>J</b> jab · <b>C</b> cross · <b>H</b> lead hook · <b>K</b> rear hook · <b>U</b> lead uppercut · <b>I</b> rear uppercut ·
-        <b>B</b> add "to the body" to the last label · <b>N</b> not a punch · <b>Del</b> remove the nearest label · <b>Space</b> play/pause · <b>←/→</b> frame by frame</p>
-      <div class="row">Labelling: <button id="lab_who_a" class="small on">athlete</button><button id="lab_who_o" class="small">opponent</button><span class="muted">(<b>O</b> switches)</span></div>
-      <div id="lab_wrap" style="position:relative;margin:6px 0">
-        <video id="lab_vid" muted playsinline preload="auto" title="click: play / pause" style="width:100%;display:block;border-radius:6px;background:#000;cursor:pointer"></video>
+      <div class="who"><span class="muted">Labelling</span><button id="lab_who_a" class="small on">Athlete</button><button id="lab_who_o" class="small">Opponent</button><span class="muted">(O switches)</span></div>
+      <div id="lab_wrap">
+        <video id="lab_vid" muted playsinline preload="auto" title="click: play / pause" style="width:100%;display:block;cursor:pointer"></video>
         <canvas id="lab_ov" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
       </div>
-      <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="lab_ovon" checked> show the fitted 3D skeleton on the video (red athlete, green opponent)</label>
-      <div class="row"><button id="lab_play">▶ Play ¼×</button><button id="lab_back">◀ frame</button><button id="lab_fwd">frame ▶</button></div>
-      <div class="muted" style="margin:6px 0 2px">At full extension of a punch, click:</div>
-      <div id="lab_btns" style="display:flex;flex-wrap:wrap;gap:4px">
-        <button data-l="j">Jab (J)</button><button data-l="c">Cross (C)</button><button data-l="h">Lead hook (H)</button>
-        <button data-l="k">Rear hook (K)</button><button data-l="u">Lead upper (U)</button><button data-l="i">Rear upper (I)</button>
-        <button data-l="n">Not a punch (N)</button><button data-l="b">→ to the body (B)</button></div>
-      <div class="muted" style="margin:6px 0 2px">Outcome of the nearest punch:</div>
-      <div id="lab_out" style="display:flex;flex-wrap:wrap;gap:4px">
-        <button data-o="landed">Landed (1)</button><button data-o="blocked">Blocked (2)</button><button data-o="missed">Missed (3)</button></div>
-      <div id="lab_vid_note" class="muted" style="display:none">Video not kept for this clip: tick "keep video" in the app to label next to the real footage.</div>
-      <div class="row"><button id="lab_save">Save labels</button><button id="lab_dl">Download JSON</button><span id="lab_status" class="muted"></span></div>
-      <div id="lab_list" style="margin-top:8px"></div>
+      <div class="row" style="justify-content:space-between">
+        <div class="row"><button id="lab_play" class="primary">▶ Play ¼×</button><div class="seg"><button id="lab_back" title="previous frame">◀ frame</button><button id="lab_fwd" title="next frame">frame ▶</button></div></div>
+        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="lab_ovon" checked> fitted skeleton</label>
+      </div>
+      <div class="step">1 · At full extension, the punch</div>
+      <div id="lab_btns" class="lab-grid">
+        <button data-l="j">Jab<kbd>J</kbd></button><button data-l="c">Cross<kbd>C</kbd></button><button data-l="h">Lead hook<kbd>H</kbd></button><button data-l="k">Rear hook<kbd>K</kbd></button>
+        <button data-l="u">Lead upper<kbd>U</kbd></button><button data-l="i">Rear upper<kbd>I</kbd></button><button data-l="b">to the body<kbd>B</kbd></button><button data-l="n">not a punch<kbd>N</kbd></button></div>
+      <div class="step">2 · Outcome (nearest punch)</div>
+      <div id="lab_out" class="lab-out">
+        <button data-o="landed">Landed<kbd>1</kbd></button><button data-o="blocked">Blocked<kbd>2</kbd></button><button data-o="missed">Missed<kbd>3</kbd></button></div>
+      <div id="lab_vid_note" class="muted" style="display:none">The video section of this clip is not available for labelling.</div>
+      <div class="step">3 · Save</div>
+      <div class="row"><button id="lab_save" class="primary">Save labels</button><button id="lab_dl">Download</button><span id="lab_status" class="muted"></span></div>
+      <div class="muted" style="margin-top:8px">Rear = back hand (right hand for orthodox). Del removes the nearest label · Space play/pause · ←/→ frame.</div>
+      <div id="lab_list" style="margin-top:10px"></div>
     </div>
     <div id="pane_a" style="display:none"></div>
     <div id="pane_v">
-    <p class="muted">Drag to rotate · scroll to zoom · <b>move</b>: right-drag or Shift+drag, <b>W/A/S/D</b> (Q/E down/up), or <b>double-click</b> a spot to centre on it. Playback is interpolated between video frames, so it stays smooth at any speed.</p>
-    <h2>Display</h2>
-    <div id="display" class="disp">
-      <label>Body <select id="d_body"><option value="solid">solid</option><option value="xray">x-ray</option><option value="hidden">hidden</option></select></label>
-      <label><input type="checkbox" id="d_skel" checked> Stick figure</label>
-      <label class="sub">thickness <input type="range" id="d_thick" min="0.003" max="0.035" step="0.001" style="width:110px;vertical-align:middle"></label>
-      <label class="sub">colours <select id="d_skelcol"><option value="chain">by chain</option><option value="lr">left red / right green</option></select></label>
-      <label><input type="checkbox" id="d_joints"> Joint dots</label>
-      <label><input type="checkbox" id="d_marks" checked> Skin landmarks</label>
-      <label><input type="checkbox" id="d_angles"> Joint angles (elbows, knees)</label>
-      <label><input type="checkbox" id="d_com"> Centre of mass + base of support</label>
-      <label style="margin-top:6px">Movement trails <span class="muted">(last <input type="number" id="d_tlen" min="0.2" max="5" step="0.1" style="width:46px"> s)</span></label>
-      <div class="sub" id="trailparts" style="margin-left:22px;display:grid;grid-template-columns:1fr 1fr;font-size:12px"></div>
-      <label class="sub"><input type="checkbox" id="d_tpunch"> arm trails only during a punch</label>
-      <label><input type="checkbox" id="d_prints" checked> Footprints</label>
-      <label><input type="checkbox" id="d_grid" checked> Floor grid</label>
-    </div>
-    <h2>Environment</h2><div id="envname" class="muted">none</div>
-    <h2>Athlete</h2><div id="ath"></div>
-    <h2>Punches</h2><div id="evlist"></div>
-    <h2>Combinations</h2><div id="combos"></div>
-    <h2>Footwork</h2><div id="fw"></div>
+      <details class="sec" open><summary>Display</summary><div>
+        <div id="display" class="disp">
+          <label>Body <select id="d_body"><option value="solid">solid</option><option value="xray">x-ray</option><option value="hidden">hidden</option></select></label>
+          <label><input type="checkbox" id="d_skel" checked> Stick figure</label>
+          <label class="sub">thickness <input type="range" id="d_thick" min="0.003" max="0.035" step="0.001" style="width:110px"></label>
+          <label class="sub">colours <select id="d_skelcol"><option value="chain">by chain</option><option value="lr">left red / right green</option></select></label>
+          <label><input type="checkbox" id="d_joints"> Joint dots</label>
+          <label><input type="checkbox" id="d_marks" checked> Skin landmarks</label>
+          <label><input type="checkbox" id="d_angles"> Joint angles (elbows, knees)</label>
+          <label><input type="checkbox" id="d_com"> Centre of mass + base of support</label>
+          <label><input type="checkbox" id="d_prints" checked> Footprints</label>
+          <label><input type="checkbox" id="d_grid" checked> Floor grid</label>
+        </div></div></details>
+      <details class="sec"><summary>Movement trails</summary><div class="disp">
+        <label class="muted">length <input type="number" id="d_tlen" min="0.2" max="5" step="0.1" style="width:56px"> s</label>
+        <div id="trailparts" style="display:grid;grid-template-columns:1fr 1fr;font-size:12.5px"></div>
+        <label class="sub" style="margin-left:0"><input type="checkbox" id="d_tpunch"> arm trails only during a punch</label>
+      </div></details>
+      <details class="sec" open><summary>Athlete</summary><div id="ath"></div></details>
+      <details class="sec" open><summary>Punches</summary><div id="evlist"></div></details>
+      <details class="sec"><summary>Combinations</summary><div id="combos"></div></details>
+      <details class="sec"><summary>Footwork</summary><div id="fw"></div></details>
+      <details class="sec"><summary>Environment</summary><div id="envname" class="muted">none</div></details>
     </div>
   </div>
 </div>
@@ -160,6 +213,7 @@ floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
 const grid = new THREE.GridHelper(12, 24, 0x2f3944, 0x232a32); grid.position.y = 0.001; scene.add(grid);
 function resize(){ const r = host.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width/r.height; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
+new ResizeObserver(() => resize()).observe(host);              // layout changes (label mode) resize the 3D too
 
 // ---------- environment from the sport pack (generic primitives) ----------
 const envGroup = new THREE.Group(); scene.add(envGroup);
@@ -512,8 +566,8 @@ function eventsCard(){
   // knockdowns + landed hits of both fighters (clickable)
   const rows = [];
   for (const p of data.people){
-    for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> ${p.role} - ${k.parts.join(', ')}`]);
-    for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `💥 ${p.role}: ${h.hand === 'l' ? 'left' : 'right'} glove -> ${h.target} (${h.glove_speed} m/s, head moved ${h.head_shift_cm} cm)`]);
+    for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> · ${p.role === 'athlete' ? 'Athlete' : 'Opponent'} <span class="muted">· ${k.parts.join(', ')}</span>`]);
+    for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `<span style="color:${p.role === 'athlete' ? 'var(--ath)' : 'var(--opp)'};font-weight:600">${p.role === 'athlete' ? 'Athlete' : 'Opponent'}</span> ${h.hand === 'l' ? 'left' : 'right'} → ${h.target} <span class="muted">· ${h.glove_speed} m/s · head +${Math.round(h.head_shift_cm)} cm</span>`]);
   }
   if (!rows.length) return '';
   rows.sort((a, b) => a[0] - b[0]);
@@ -549,7 +603,12 @@ function renderAnalysis(a){
       <ul class="muted" style="margin:4px 0 0 16px;padding:0">${dq.notes.map(n => `<li>${n}</li>`).join('')}</ul></div>`;
   el.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { seek(+x.dataset.t); });
 }
-const showTab = k => { for (const x of ['v', 'a', 'l']){ $('#pane_' + x).style.display = x === k ? '' : 'none'; $('#tab_' + x).classList.toggle('on', x === k); } };
+const showTab = k => {
+  for (const x of ['v', 'a', 'l']){ $('#pane_' + x).style.display = x === k ? '' : 'none'; $('#tab_' + x).classList.toggle('on', x === k); }
+  $('#app').classList.toggle('labelmode', k === 'l');          // labelling: the real video gets the space it needs
+  $('#app').classList.toggle('wide', k === 'a');
+  setTimeout(() => { window.dispatchEvent(new Event('resize')); if (k === 'l' && data) seek(t); }, 230);   // video to the current frame
+};
 $('#tab_v').onclick = () => showTab('v'); $('#tab_a').onclick = () => showTab('a'); $('#tab_l').onclick = () => showTab('l');
 
 // ---------- manual labels (ground truth for learning punch patterns) ----------
@@ -779,6 +838,7 @@ const ids = items.map(n => n.id);
 const first = (q.get('clip') && ids.includes(q.get('clip'))) ? q.get('clip') : ids.slice(-1)[0];
 $('#clip').value = first;
 await loadClip(first);
+if (q.get('tab') === 'labels') showTab('l'); else if (q.get('tab') === 'analysis') showTab('a');
 window.__seek = seek; window.__setCam = m => { $('#cam').value = m; setCam(m); }; window.__trail = m => { D.trails = m === 'off' ? {} : m === 'feet' ? { ankle:1, heel:1, toe:1 } : m === 'all' ? Object.fromEntries(Object.keys(TPARTS).map(k => [k, 1])) : { fist:1 }; legend(); seek(t); };
 window.__view = (p, tg) => { camera.position.set(...p); controls.target.set(...tg); controls.update(); };
 window.__landmarks = () => { const out = []; scene.traverse(o => { if (o.isSkinnedMesh) out.push(...placeLandmarks(o.geometry, bindPositions(o), LANDMARKS).map(p => [p.name, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)])); }); return out; };
