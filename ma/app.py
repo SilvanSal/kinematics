@@ -154,7 +154,7 @@ def stage_prepare(jid):
         _update(jid, stage="needs_selection", selection=sel, progress="pick the athlete (and opponent)")
     except Exception as e:
         _log(jid, traceback.format_exc())
-        _update(jid, stage="error", error=str(e))
+        _update(jid, last_stage=(_load().get(jid) or {}).get("stage"), stage="error", error=str(e))
 
 
 def stage_analyse(jid):
@@ -184,7 +184,7 @@ def stage_analyse(jid):
         _update(jid, stage="done", progress="ready", viewer=f"/viewer/index.html?clip={job['clip']}")
     except Exception as e:
         _log(jid, traceback.format_exc())
-        _update(jid, stage="error", error=str(e))
+        _update(jid, last_stage=(_load().get(jid) or {}).get("stage"), stage="error", error=str(e))
 
 
 # ----------------------------------------------------------------------------------------------- API
@@ -242,6 +242,22 @@ def retry(jid: str):
 @app.get("/api/jobs")
 def list_jobs():
     return sorted(_load().values(), key=lambda j: -j["created"])
+
+
+@app.delete("/api/jobs/{jid}")
+def remove_job(jid: str):
+    """Remove a job from the list. Nothing is deleted: the job record goes to archive/jobs_removed.json and its
+    results stay in out/ and viewer/data/."""
+    jobs = _load()
+    if jid not in jobs:
+        raise HTTPException(404, "no such job")
+    arch = ROOT / "archive" / "jobs_removed.json"
+    arch.parent.mkdir(exist_ok=True)
+    old = json.loads(arch.read_text(encoding="utf-8")) if arch.exists() else {}
+    old[jid] = jobs.pop(jid)
+    arch.write_text(json.dumps(old, indent=1), encoding="utf-8")
+    _save(jobs)
+    return {"ok": True}
 
 
 @app.get("/api/jobs/{jid}/log")

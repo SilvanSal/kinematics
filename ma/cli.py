@@ -28,6 +28,10 @@ WHOLE_BODY_SEPARATION = False
 ROOT = Path(__file__).resolve().parent.parent
 
 
+import os as _os
+_os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")   # less fragmentation (long clips)
+
+
 def _limit_gpu(fraction=0.9):
     """Leave graphics memory for the desktop / browser (video + 3D viewer freeze when an analysis takes all of it)."""
     try:

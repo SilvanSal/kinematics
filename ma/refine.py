@@ -234,7 +234,7 @@ PER_FRAME = ("frames", "mhr", "shape", "scale", "kp3d", "cam_t", "joints", "foca
 POSITIONS = ("kp3d", "cam_t", "joints", "markers")
 
 
-def refine_chunked(r, kp2d, est, fps, lm_idx, chunk=400, overlap=40, contacts=None, cam_ref=None, log=True, **kw):
+def refine_chunked(r, kp2d, est, fps, lm_idx, chunk=200, overlap=30, contacts=None, cam_ref=None, log=True, **kw):
     """Long clips in pieces (graphics memory stays the same for any length). Every piece uses the SAME body build
     (shape / bone scales = median of the whole clip), positions are blended across the overlap, joint angles switch
     in the middle of it (blending Euler angles can jump)."""
@@ -254,6 +254,8 @@ def refine_chunked(r, kp2d, est, fps, lm_idx, chunk=400, overlap=40, contacts=No
         if log:
             print(f"      refine piece {k + 1}/{len(starts)}: frames {s}-{e - 1}", flush=True)
         pieces.append((s, e, refine(sub, kp2d[s:e], est, fps, lm_idx, contacts=con, cam_ref=cref, log=False, **kw)))
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()                                  # give the memory back before the next piece
         if e == n:
             break
     out = dict(pieces[0][2])
