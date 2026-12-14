@@ -123,6 +123,13 @@
   .stylebar button { background:var(--card); border:1px solid var(--line2); color:var(--soft); border-radius:999px; padding:4px 12px; font-size:12.5px; }
   .stylebar button.on { background:var(--accent-bg); border-color:var(--accent); color:#9ccaff; }
   .empty { text-align:center; color:var(--muted); padding:40px; }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--line2); border-radius:16px; padding:0; width:min(560px, 92vw); box-shadow:0 30px 80px rgba(0,0,0,.6); }
+  dialog::backdrop { background:rgba(5,7,10,.65); backdrop-filter:blur(2px); }
+  .dlg-h { padding:18px 22px 6px; font-size:17px; font-weight:650; } .dlg-b { padding:6px 22px 8px; } .dlg-f { padding:14px 22px 18px; display:flex; gap:10px; justify-content:flex-end; }
+  .model { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; cursor:pointer; background:var(--bg2); }
+  .model input { margin-top:4px; accent-color:var(--accent); } .model b { display:block; font-size:13px; } .model span { font-size:12px; color:var(--muted); }
+  .badge { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--accent-bg); color:#9ccaff; margin-left:6px; }
+  .toggle.off { opacity:.55; cursor:not-allowed; }
   @media (max-width: 900px) { .new, .picker, .fighters { grid-template-columns:1fr; } .side { border:0; padding:0; } .cols3 { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -132,6 +139,7 @@
   <nav><button id="nav_new" class="on">Analyses</button><button id="nav_lib">Fighter library</button></nav>
   <div class="spacer"></div>
   <div class="gpu" id="gpu"><span class="dot idle"></span><span>ready</span></div>
+  <button class="btn ghost sm" id="aiset" title="Optional AI check with DeepSeek">✦ AI check settings</button>
 </header>
 <main>
   <section id="page_new">
@@ -152,6 +160,8 @@
           <label class="toggle"><input type="checkbox" id="realtime" checked><div><b>Real time</b><span>Untick for slow-motion footage (speeds would be wrong)</span></div></label>
           <label class="toggle"><input type="checkbox" id="keep"><div><b>Keep the original video</b><span>The analysed section is always kept for labelling</span></div></label>
         </div>
+        <label class="toggle" id="llmtog" style="margin-bottom:16px"><input type="checkbox" id="llm"><div><b>AI check (DeepSeek) <span class="badge" id="llmmodel"></span></b>
+          <span id="llmhint">Finds fighters our tracker lost (e.g. hidden behind the other), checks the 3D against the video, puts feet on the canvas where it sees them, suggests punch labels. Frames are sent to DeepSeek; a few cents per clip.</span></div></label>
         <div class="row"><button class="btn primary" id="go">Start analysis</button><span class="err" id="formerr"></span></div>
       </div>
       <div class="side">
@@ -174,6 +184,16 @@
     <div id="lib" class="lib-grid"></div>
   </section>
 </main>
+<dialog id="dlg">
+  <div class="dlg-h">AI check with DeepSeek</div>
+  <div class="dlg-b">
+    <p style="color:var(--soft);margin:0 0 14px;font-size:13px">Optional. A vision model looks at frames of the clip and answers fixed questions: where is a fighter we lost, does the 3D skeleton sit on the right person, which foot is on the canvas, what happened (punches, knockdowns). The pipeline applies its answers with its own rules. Frames are sent to DeepSeek's servers.</p>
+    <div class="field"><label>API key <span style="color:var(--muted);font-weight:400">(platform.deepseek.com, API keys; stored only on this computer)</span></label>
+      <input type="text" id="aikey" placeholder="sk-..." autocomplete="off" style="font-family:ui-monospace,Consolas,monospace"><div class="hint" id="aikeyhint"></div></div>
+    <div class="field"><label>Model</label><div id="aimodels"></div></div>
+  </div>
+  <div class="dlg-f"><button class="btn ghost" onclick="document.getElementById('dlg').close()">Cancel</button><button class="btn primary" id="aisave">Save</button></div>
+</dialog>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -200,7 +220,7 @@ const timeOk = v => !v || /^\d{1,2}(:\d{1,2}){0,2}$/.test(v);
 $('#go').onclick = async () => {
   const body = { url: $('#url').value.trim(), start: $('#start').value.trim() || null, end: $('#end').value.trim() || null,
     athlete_name: $('#athlete').value.trim() || null, opponent_name: $('#opponent').value.trim() || null,
-    realtime: $('#realtime').checked, keep_video: $('#keep').checked };
+    realtime: $('#realtime').checked, keep_video: $('#keep').checked, llm: $('#llm').checked };
   const err = $('#formerr'); err.textContent = '';
   if (!/youtu\.?be/.test(body.url)) return err.textContent = 'Paste a YouTube link first.';
   if (!timeOk(body.start) || !timeOk(body.end)) return err.textContent = 'Times as m:ss, e.g. 1:05.';
@@ -243,6 +263,7 @@ function jobCard(j){
     wait ? `<button class="btn primary sm" onclick="document.getElementById('pick_${j.id}').scrollIntoView({behavior:'smooth',block:'center'})">Pick fighters ↓</button>` : '',
     done ? `<a href="${viewer}" target="_blank"><button class="btn primary sm">Open 3D view</button></a>` : '',
     done ? `<a href="${viewer}&tab=labels" target="_blank"><button class="btn ghost sm">Label punches</button></a>` : '',
+    done ? `<button class="btn ghost sm" title="Run the optional DeepSeek check on this analysis" onclick="llmCheck('${j.id}')">✦ AI check</button>` : '',
     err ? `<button class="btn primary sm" onclick="retryJob('${j.id}')">Retry</button>` : '',
     `<button class="btn danger sm" title="Remove from the list (kept in the archive)" onclick="removeJob('${j.id}')">Remove</button>`,
   ].join('');
@@ -342,6 +363,33 @@ function drawLib(){
 }
 $('#libq').oninput = drawLib;
 
+let AI = null;
+async function loadAI(){
+  try { const r = await fetch('/api/llm'); AI = r.ok ? await r.json() : null; } catch { AI = null; }
+  const ok = !!(AI && AI.has_key);
+  $('#llm').disabled = !ok; $('#llmtog').classList.toggle('off', !ok); if (!ok) $('#llm').checked = false;
+  $('#llmmodel').textContent = AI ? AI.model : '';
+  if (!ok) $('#llmhint').innerHTML = 'Add a DeepSeek API key under <b>AI check settings</b> (top right) to use this.';
+}
+$('#aiset').onclick = async () => {
+  await loadAI(); if (!AI) return alert('The AI settings need the updated app: restart it once.');
+  $('#aikey').value = ''; $('#aikeyhint').textContent = AI.has_key ? `A key is saved (${AI.key_hint}). Leave empty to keep it.` : 'No key saved yet.';
+  $('#aimodels').innerHTML = AI.models.map(m => `<label class="model"><input type="radio" name="aimodel" value="${m.id}" ${m.id === AI.model ? 'checked' : ''}>
+    <div><b>${m.id}</b><span>${esc(m.label)} · $${m.price_in} / $${m.price_out} per 1M tokens (in / out)</span></div></label>`).join('');
+  $('#dlg').showModal();
+};
+$('#aisave').onclick = async () => {
+  const model = document.querySelector('input[name=aimodel]:checked')?.value;
+  await fetch('/api/llm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: $('#aikey').value.trim() || null, model }) });
+  $('#dlg').close(); loadAI();
+};
+window.llmCheck = async id => {
+  if (!AI?.has_key) return $('#aiset').click();
+  if (!confirm('Run the AI check on this analysis? Frames are sent to DeepSeek (a few cents). It takes a few minutes.')) return;
+  const r = await fetch(`/api/jobs/${id}/llm`, { method: 'POST' }); if (!r.ok) alert('Could not start: ' + (await r.text()).slice(0, 160));
+  refresh();
+};
+loadAI();
 refresh(); setInterval(() => { if ($('#page_new').style.display !== 'none') refresh(); }, 3000);
 </script>
 </body>

@@ -171,6 +171,10 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
             p["knockdowns"] = s["knockdowns"]
         if s.get("hits"):
             p["hits"] = s["hits"]
+        if s.get("llm_knockdowns"):
+            p["llm_knockdowns"] = s["llm_knockdowns"]           # knockdowns the AI check saw
+        if s.get("llm_bad_frames"):
+            p["llm_bad_frames"] = s["llm_bad_frames"]           # frames where the AI says the skeleton is off
         if s.get("proj2d") is not None:
             p["proj2d"] = s["proj2d"]          # MHR70 joints in each frame of the video (0..1 image coords)
         p["unclassified"] = [{k: r[k] for k in ("hand", "frame_start", "frame_peak", "frame_end", "reasons")}

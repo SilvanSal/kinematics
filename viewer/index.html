@@ -132,6 +132,7 @@
       <div id="lab_out" class="lab-out">
         <button data-o="landed">Landed<kbd>1</kbd></button><button data-o="blocked">Blocked<kbd>2</kbd></button><button data-o="missed">Missed<kbd>3</kbd></button></div>
       <div id="lab_vid_note" class="muted" style="display:none">The video section of this clip is not available for labelling.</div>
+      <div id="lab_ai" class="muted" style="display:none;margin-top:10px"></div>
       <div class="step">3 · Save</div>
       <div class="row"><button id="lab_save" class="primary">Save labels</button><button id="lab_dl">Download</button><span id="lab_status" class="muted"></span></div>
       <div class="muted" style="margin-top:8px">Rear = back hand (right hand for orthodox). Del removes the nearest label · Space play/pause · ←/→ frame.</div>
@@ -567,6 +568,8 @@ function eventsCard(){
   // knockdowns + landed hits of both fighters (clickable)
   const rows = [];
   for (const p of data.people){
+    for (const k of p.llm_knockdowns || []) rows.push([k.frame, `<b style="color:#ff6b6b">KNOCKDOWN</b> · ${roleName(p.role)} <span class="muted">· seen by the AI check${k.first_contact && k.first_contact !== 'unclear' ? ', ' + k.first_contact + ' first' : ''} (${Math.round((k.confidence || 0) * 100)}%)</span>`]);
+    if ((p.llm_bad_frames || []).length) rows.push([p.llm_bad_frames[0], `<span class="muted">AI check: ${roleName(p.role)}'s skeleton is off the body in ${p.llm_bad_frames.length} checked frames (first at frame ${p.llm_bad_frames[0]})</span>`]);
     for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> · ${roleName(p.role)} <span class="muted">· ${k.parts.join(', ')}</span>`]);
     for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `<span style="color:${p.role === 'athlete' ? 'var(--ath)' : 'var(--opp)'};font-weight:600">${roleName(p.role)}</span> ${h.hand === 'l' ? 'left' : 'right'} → ${h.target} <span class="muted">· ${h.glove_speed} m/s · head +${Math.round(h.head_shift_cm)} cm</span>`]);
   }
@@ -655,7 +658,7 @@ function syncVideo(){          // 3D moved by the user (slider, timeline, frame 
 }
 const LKEY = { j:'jab', c:'cross', h:'lead_hook', k:'rear_hook', u:'lead_upper', i:'rear_upper', n:'not_a_punch' };
 function renderLabels(){
-  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b>${l.outcome ? ' · ' + l.outcome : ''} <span class="muted">${l.role || 'athlete'}</span></span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
+  $('#lab_list').innerHTML = LABELS.length ? LABELS.map((l, i) => `<div class="ev" data-i="${i}"><span><b>${l.label}${l.target === 'body' ? ' (body)' : ''}</b>${l.outcome ? ' · ' + l.outcome : ''} <span class="muted">${roleName(l.role || 'athlete')}</span>${l.source === 'llm' ? ' <span title="suggested by the AI check - keep (save) or delete" style="font-size:10.5px;padding:0 6px;border-radius:999px;background:#13263d;color:#9ccaff">AI</span>' : ''}</span><span class="muted">${l.t.toFixed(2)} s · frame ${l.frame} <a href="#" data-del="${i}">✕</a></span></div>`).join('') : '<span class="muted">no labels yet</span>';
   $('#lab_list').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); LABELS.splice(+a.dataset.del, 1); renderLabels(); });
   $('#lab_list').querySelectorAll('.ev').forEach(el => el.ondblclick = () => seek(LABELS[+el.dataset.i].t));
   $('#lab_status').textContent = `${LABELS.length} labels`;
@@ -663,8 +666,23 @@ function renderLabels(){
   const tl = $('#timeline'); tl.querySelectorAll('.lab').forEach(m => m.remove());
   LABELS.forEach(l => { const m = document.createElement('div'); m.className = 'lab'; m.style.cssText = `position:absolute;top:-6px;width:2px;height:8px;background:#ffd23f;left:${((l.t - tStart) / Math.max(duration - tStart, 1e-6) * 100)}%`; tl.appendChild(m); });
 }
+async function loadSuggestions(clip){
+  const box = $('#lab_ai'); box.style.display = 'none';
+  try {
+    const r = await fetch(`/api/labels/${clip}/suggestions`); if (!r.ok) return;
+    const sug = (await r.json()).labels || []; if (!sug.length) return;
+    box.style.display = '';
+    box.innerHTML = `✦ The AI check suggests <b>${sug.length}</b> punches. <button id="lab_ai_imp" style="margin-left:6px">Add them as AI suggestions</button>`;
+    $('#lab_ai_imp').onclick = () => {
+      const have = new Set(LABELS.map(l => l.frame + '|' + (l.role || 'athlete')));
+      for (const g of sug) if (!have.has(g.frame + '|' + g.role)) LABELS.push({ ...g });
+      LABELS.sort((a, b) => a.t - b.t); renderLabels();
+      $('#lab_status').textContent = 'AI suggestions added (marked AI): check each, delete wrong ones, then save';
+    };
+  } catch {}
+}
 async function loadLabels(clip){
-  labelClip = clip; LABELS = [];
+  labelClip = clip; LABELS = []; loadSuggestions(clip);
   const v = $('#lab_vid'); $('#lab_vid_note').style.display = 'none'; v.style.display = '';
   v.onerror = () => { v.style.display = 'none'; $('#lab_vid_note').style.display = ''; };
   v.src = `/out/${clip}/video.mp4`;

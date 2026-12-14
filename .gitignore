@@ -19,3 +19,5 @@ screens/*.mp4
 research/transcripts/
 archive/
 data/jobs.json
+data/llm_config.json
+data/labels/*.llm.json

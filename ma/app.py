@@ -171,6 +171,9 @@ def stage_analyse(jid):
             args += ["--fighter", f["athlete"]["name"]]
         if f.get("opponent"):
             args += ["--opponent-fighter", f["opponent"]["name"]]
+        if job.get("llm"):
+            from . import llm as LLM
+            args += ["--llm", job.get("llm_mode", "full"), "--llm-model", LLM.load_config().get("model", LLM.DEFAULT_MODEL)]
         _run(jid, args, "analysing")
         _update(jid, stage="exporting")
         subprocess.run([PY, "-m", "ma.features", job["clip"]], cwd=ROOT, capture_output=True)
@@ -198,6 +201,7 @@ class NewJob(BaseModel):
     opponent_name: str | None = None
     realtime: bool = True
     keep_video: bool = False
+    llm: bool = False                  # optional DeepSeek check (ma/llm.py)
 
 
 class Pick(BaseModel):
@@ -279,6 +283,55 @@ class Labels(BaseModel):
 def get_labels(clip: str):
     p = ROOT / "data" / "labels" / f"{clip}.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"clip": clip, "labels": []}
+
+
+@app.get("/api/labels/{clip}/suggestions")
+def get_suggestions(clip: str):
+    """Punch suggestions of the optional LLM check (the user confirms them in the Labels tab)."""
+    p = ROOT / "data" / "labels" / f"{clip}.llm.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"clip": clip, "labels": []}
+
+
+# ---- optional LLM step (DeepSeek): key + model are stored locally in data/llm_config.json (git-ignored)
+class LlmConfig(BaseModel):
+    api_key: str | None = None
+    model: str | None = None
+
+
+@app.get("/api/llm")
+def llm_config():
+    from . import llm as LLM
+    cfg = LLM.load_config()
+    key = cfg.get("api_key") or ""
+    return {"model": cfg.get("model", LLM.DEFAULT_MODEL), "has_key": bool(key),
+            "key_hint": (key[:3] + "…" + key[-4:]) if len(key) > 8 else "",
+            "models": [{"id": k, **v} for k, v in LLM.MODELS.items()]}
+
+
+@app.post("/api/llm")
+def set_llm_config(c: LlmConfig):
+    from . import llm as LLM
+    if c.model and c.model not in LLM.MODELS:
+        raise HTTPException(400, "unknown model")
+    LLM.save_config(api_key=(c.api_key or None), model=c.model)
+    return llm_config()
+
+
+@app.post("/api/jobs/{jid}/llm")
+def llm_check(jid: str):
+    """Run the optional DeepSeek check on a finished analysis (re-uses everything that is cached)."""
+    job = _load().get(jid)
+    if not job or job["stage"] not in ("done", "error"):
+        raise HTTPException(400, "the analysis must be finished first")
+    video = ROOT / job["video"]
+    keep = ROOT / "out" / job["clip"] / "video.mp4"
+    if not video.exists() and keep.exists():          # the section was moved next to the results after the run
+        import shutil
+        video.parent.mkdir(exist_ok=True)
+        shutil.copy2(keep, video)
+    _update(jid, llm=True, stage="queued_analysis", error=None)
+    threading.Thread(target=stage_analyse, args=(jid,), daemon=True).start()
+    return _load()[jid]
 
 
 @app.post("/api/labels/{clip}")

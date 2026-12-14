@@ -62,6 +62,9 @@ def main():
     ap.add_argument("--select-only", action="store_true", help="stop after tracking + person-selection image")
     ap.add_argument("--no-refine", action="store_true", help="skip the per-clip optimisation of SAM's results")
     ap.add_argument("--source", default=None, help="original URL, stored instead of the video")
+    ap.add_argument("--llm", default="off", choices=["off", "find", "review", "full"],
+                    help="optional DeepSeek step: find hidden fighters before 3D / review the result after (ma/llm.py)")
+    ap.add_argument("--llm-model", default=None, help="deepseek-flash (sees images) or deepseek-v4-pro (text only)")
     args = ap.parse_args()
 
     from . import fighters as FT
@@ -125,7 +128,21 @@ def main():
         m_ = track.stitch(tracks, tid_, [t_ for t_ in roles if t_ != tid_], fps, vp)
         if m_:
             stitched[tid_] = m_
-    rkey = "_".join(map(str, roles)) + ("".join(f"+{t_}" + "-".join(map(str, m_)) for t_, m_ in stitched.items()) if stitched else "")
+    # optional LLM: where are the selected fighters in frames our tracker lost? (e.g. hidden behind the other one)
+    llm_added = {}
+    if args.llm in ("find", "full"):
+        from . import llm as LLM
+        try:
+            fi_ = LLM.fighters_for_prompt(vp, tracks, roles, fighter_info)
+            boxes_, meta_ = LLM.find_fighters(vp, tracks, roles, fi_, fps, model=args.llm_model)
+            llm_added = LLM.add_boxes_to_tracks(tracks, roles, boxes_, fps)
+            (out / "llm_find.json").write_text(json.dumps(dict(boxes=boxes_, added=llm_added, **meta_), default=str, indent=1),
+                                               encoding="utf-8")
+            if llm_added:
+                print(f"      LLM find: frames added to the fighters' tracks {llm_added}")
+        except Exception as e_:
+            print(f"      LLM find failed ({e_}) -> continuing without it")
+    rkey = ("llm" if llm_added else "") + "_".join(map(str, roles)) + ("".join(f"+{t_}" + "-".join(map(str, m_)) for t_, m_ in stitched.items()) if stitched else "")
     # ---- foot contact from IMAGE evidence (one signal for optimiser, foot locking, footprints)
     from . import contact as CT
     _mot = video.camera_motion(vp, shots)
@@ -315,6 +332,34 @@ def main():
         from . import chaincheck as _CC
         for tid in roles:
             sk[tid]["proj2d"] = _CC.project_all(sk[tid], cam_)
+    # optional LLM review: our skeletons drawn on sampled frames -> feet on the canvas where it SEES them, flagged
+    # frames, events as label suggestions (applied with our own rules; see ma/llm.py)
+    if args.llm in ("review", "full") and args.backend == "sam3d":
+        from . import llm as LLM
+        try:
+            fi_ = LLM.fighters_for_prompt(vp, tracks, roles, fighter_info)
+            findings_ = LLM.findings_text(sk, roles, fps)
+            info_ = (f"{vi['n_frames']} frames at {fps:.0f} fps, time base {args.time_base}"
+                     f"{', SLOW MOTION' if args.time_base != 'realtime' else ''}")
+            extra_ = [h_["frame"] for t_ in roles for h_ in sk[t_].get("hits", [])] + \
+                     [k_["frame_start"] for t_ in roles for k_ in sk[t_].get("knockdowns", [])]
+            ans_, meta_ = LLM.review(vp, sk, roles, fi_, fps, info_, findings_, model=args.llm_model, extra_frames=extra_)
+            (out / "llm_review.json").write_text(json.dumps(dict(answer=ans_, **meta_), default=str, indent=1), encoding="utf-8")
+            summary_ = LLM.apply_review(sk, roles, ans_, fps)
+            sugg_ = LLM.suggestions_to_labels(ans_, fps)
+            if sugg_:
+                lab_ = ROOT / "data" / "labels" / f"{vp.stem}.llm.json"
+                lab_.parent.mkdir(parents=True, exist_ok=True)
+                lab_.write_text(json.dumps({"clip": vp.stem, "labels": sugg_, "model": meta_["model"]}, indent=1), encoding="utf-8")
+                print(f"      LLM: {len(sugg_)} punch suggestions for the Labels tab")
+            for t_ in roles:                                  # knockdowns the model saw
+                sk[t_]["llm_knockdowns"] = [e_ for e_ in ans_.get("events", []) if e_.get("type") == "knockdown"
+                                            and e_.get("who") == roles[t_]]
+            if cam_ is not None:                              # overlay again after the feet correction
+                for tid in roles:
+                    sk[tid]["proj2d"] = _CC.project_all(sk[tid], cam_)
+        except Exception as e_:
+            print(f"      LLM review failed ({e_}) -> continuing without it")
     (out / "qa_report.json").write_text(json.dumps({r["role"]: r for r in qa_reports.values()}, indent=1),
                                         encoding="utf-8")
 
