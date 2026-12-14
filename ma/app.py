@@ -318,7 +318,9 @@ def main():
     import uvicorn
     _ffmpeg_dir()
     # resume jobs that were interrupted mid-analysis are left as they are (visible in the list)
-    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="warning")
+    import os
+    # MA_HOST=0.0.0.0 on a cloud machine (cloud/run_app.sh); the laptop default stays local-only
+    uvicorn.run(app, host=os.environ.get("MA_HOST", "127.0.0.1"), port=int(os.environ.get("MA_PORT", 8765)), log_level="warning")
 
 
 if __name__ == "__main__":
