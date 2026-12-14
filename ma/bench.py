@@ -64,6 +64,55 @@ def detection(clip):
     return n
 
 
+def feet(clip):
+    """Feet against the user's clicks (data/labels/<clip>.feet.json): where he saw a foot ON the floor - is it on
+    the floor in 3D (floating > 3 cm, sinking < -1 cm), does it stay put (slide, fight-time m/s), and do the
+    pipeline's own contacts agree. Only frames he actually played over count."""
+    import numpy as np
+    gp = ROOT / "data" / "labels" / f"{clip}.feet.json"
+    vp = ROOT / "viewer" / "data" / f"{clip}.json"
+    if not gp.exists() or not vp.exists():
+        return None
+    gt = json.loads(gp.read_text(encoding="utf-8"))
+    v = json.loads(vp.read_text(encoding="utf-8"))
+    names = v["kp_names"]
+    out = {}
+    for p in v["people"]:
+        role = p["role"]
+        fr = np.asarray(p["frames"])
+        k = np.asarray(p["kp3d"], float)
+        con = np.asarray(p.get("contacts") or np.zeros((len(fr), 2)), bool)
+        res = {}
+        for j, q in enumerate("lr"):
+            st = np.zeros(gt.get("n", 0) or (fr.max() + 1), np.uint8)
+            for a, b, x in gt["feet"].get(role, {}).get(q, []):
+                st[a:b + 1] = x
+            idx = [i for i, f in enumerate(fr) if f < len(st) and st[f]]
+            if len(idx) < 10:
+                continue
+            idx = np.array(idx)
+            down = st[fr[idx]] == 1
+            sole = k[:, [names.index(f"{q}_heel"), names.index(f"{q}_big_toe"), names.index(f"{q}_small_toe")], 1].min(1)
+            h = sole[idx][down]
+            ank = k[:, names.index(f"{q}_ankle")][:, [0, 2]]
+            sl = []
+            for i in idx[down]:
+                if i + 1 < len(fr) and fr[i + 1] == fr[i] + 1 and st[fr[i + 1]] == 1:
+                    sl.append(np.linalg.norm(ank[i + 1] - ank[i]) / max(_fight_seconds(v, fr[i], fr[i + 1]), 1e-6))
+            res[q] = dict(frames=int(len(idx)), down=int(down.sum()),
+                          floating=float(np.mean(h > 0.03)) if len(h) else None,
+                          sinking=float(np.mean(h < -0.01)) if len(h) else None,
+                          height_cm=float(np.median(h) * 100) if len(h) else None,
+                          slide=float(np.median(sl)) if sl else None,
+                          contact_agree=float(np.mean(con[idx, j] == down)))
+        if res:
+            agg = lambda key: (float(np.mean([r[key] for r in res.values() if r[key] is not None]))
+                               if any(r[key] is not None for r in res.values()) else None)
+            out[role] = dict(feet=res, floating=agg("floating"), sinking=agg("sinking"), slide=agg("slide"),
+                             contact_agree=agg("contact_agree"), frames=sum(r["frames"] for r in res.values()))
+    return out or None
+
+
 def geometry(clip):
     p = ROOT / "out" / clip / "chain.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
@@ -77,7 +126,7 @@ def run(note=""):
         commit = "?"
     row = dict(time=time.strftime("%Y-%m-%d %H:%M"), commit=commit, note=note, clips={})
     for c in CLIPS:
-        row["clips"][c] = dict(geometry=geometry(c), detection=detection(c))
+        row["clips"][c] = dict(geometry=geometry(c), detection=detection(c), feet=feet(c))
     prev = None
     if HIST.exists():
         lines = [l for l in HIST.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -115,6 +164,15 @@ def _print(row, prev):
         if g.get("_overlap"):
             o, op = g["_overlap"], gp.get("_overlap")
             print(f"    overlap   {o[0]}/{o[1]} frames" + (f" (was {op[0]}/{op[1]})" if op and op != o else ""))
+        ft, fp = d.get("feet") or {}, pd.get("feet") or {}
+        for role, x in ft.items():
+            xp = fp.get(role) or {}
+            pc = lambda key: _fmt(x[key], xp.get(key), key, pct=True) if x[key] is not None else "-"
+            print(f"    feet vs your clicks ({role}, {x['frames']} foot-frames): truly down but floating {pc('floating')}, "
+                  f"sinking {pc('sinking')}, slide {_fmt(x['slide'], xp.get('slide'), 's', ' m/s', nd=2) if x['slide'] is not None else '-'}, "
+                  f"pipeline contacts agree {pc('contact_agree')}")
+        if not ft:
+            print("    feet: no clicks yet")
         det, dp = d["detection"], pd.get("detection") or {}
         if det:
             L = det["labels"]

@@ -83,7 +83,7 @@ def _dump_request(messages, model, folder):
     return folder / f"request_{k}.md", n_img
 
 
-def chat(messages, model=None, api_key=None, max_tokens=8000, temperature=0.1, timeout=300, retries=3):
+def chat(messages, model=None, api_key=None, max_tokens=16000, temperature=0.1, timeout=300, retries=3, thinking=None):
     """OpenAI-compatible chat completion with JSON output. Returns (parsed_json, usage, raw_text)."""
     cfg = load_config()
     if DRY_RUN_DIR:
@@ -93,8 +93,18 @@ def chat(messages, model=None, api_key=None, max_tokens=8000, temperature=0.1, t
     api_key = api_key or cfg.get("api_key")
     if not api_key:
         raise RuntimeError("no DeepSeek API key (set it in the app's settings or DEEPSEEK_API_KEY)")
-    body = json.dumps({"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-                       "response_format": {"type": "json_object"}}).encode("utf-8")
+    # DeepSeek reasons by default and the reasoning counts against max_tokens: with 8000 tokens the first real call
+    # spent all of them thinking and returned no answer. Default off (our questions are visual yes/no + boxes);
+    # config 'thinking': 'low' | 'high' turns it on with that effort.
+    thinking = thinking or load_config().get("thinking", "off")
+    req_body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+                "response_format": {"type": "json_object"}}
+    if thinking == "off":
+        req_body["thinking"] = {"type": "disabled"}
+    else:
+        req_body["thinking"] = {"type": "enabled"}
+        req_body["reasoning_effort"] = thinking
+    body = json.dumps(req_body).encode("utf-8")
     req = urllib.request.Request(BASE_URL + "/chat/completions", data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
     last = None

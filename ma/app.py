@@ -291,6 +291,30 @@ def get_labels(clip: str):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"clip": clip, "labels": []}
 
 
+class FeetIn(BaseModel):
+    fps: float
+    n: int
+    feet: dict                          # {role: {"l": [[start, end, state], ...], "r": [...]}}  state 1 = down, 2 = up
+
+
+@app.get("/api/labels/{clip}/feet")
+def get_feet(clip: str):
+    """Foot contacts the user recorded while the video played (ground truth for ma/bench.py)."""
+    p = ROOT / "data" / "labels" / f"{clip}.feet.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"clip": clip, "feet": {}}
+
+
+@app.post("/api/labels/{clip}/feet")
+def save_feet(clip: str, body: FeetIn):
+    if not re.fullmatch(r"[\w.-]+", clip):
+        raise HTTPException(400, "bad clip name")
+    p = ROOT / "data" / "labels" / f"{clip}.feet.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"clip": clip, "fps": body.fps, "n": body.n, "feet": body.feet, "saved": time.time()},
+                            indent=1), encoding="utf-8")
+    return {"ok": True}
+
+
 @app.get("/api/labels/{clip}/suggestions")
 def get_suggestions(clip: str):
     """Punch suggestions of the optional LLM check (the user confirms them in the Labels tab)."""

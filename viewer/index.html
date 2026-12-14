@@ -124,6 +124,14 @@
         <div class="row"><button id="lab_play" class="primary">▶ Play</button><div class="seg"><button id="lab_back" title="previous frame">◀ frame</button><button id="lab_fwd" title="next frame">frame ▶</button></div></div>
         <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="lab_ovon" checked> fitted skeleton</label>
       </div>
+      <div class="seg" id="lab_mode" style="margin-top:10px"><button data-m="punch" class="on">Punches</button><button data-m="feet">Feet on the floor</button></div>
+      <div id="lab_feet" style="display:none">
+        <div class="step">Hold a key while that foot is on the floor</div>
+        <div class="muted" style="line-height:1.5">Play the video (¼× works well) and <b>hold <kbd>F</kbd> while the left foot</b>, <b><kbd>J</kbd> while the right foot</b> of the selected fighter is on the floor; let go when it lifts. One fighter per pass (<kbd>O</kbd> switches). Playing over a stretch again overwrites it. Rows: your clicks (bright = down, grey = up); thin line under each row = what the pipeline thinks.</div>
+        <canvas id="feet_tl" height="92" style="width:100%;margin-top:8px;border:1px solid var(--line2);border-radius:8px;cursor:pointer"></canvas>
+        <div class="row" style="margin-top:8px"><button id="feet_save" class="primary">Save feet</button><button id="feet_clear">Clear this fighter</button><span id="feet_status" class="muted"></span></div>
+      </div>
+      <div id="lab_punch">
       <div class="step">1 · At full extension, the punch</div>
       <div id="lab_btns" class="lab-grid">
         <button data-l="j">Jab<kbd>J</kbd></button><button data-l="c">Cross<kbd>C</kbd></button><button data-l="h">Lead hook<kbd>H</kbd></button><button data-l="k">Rear hook<kbd>K</kbd></button>
@@ -131,6 +139,7 @@
       <div class="step">2 · Outcome (nearest punch)</div>
       <div id="lab_out" class="lab-out">
         <button data-o="landed">Landed<kbd>1</kbd></button><button data-o="blocked">Blocked<kbd>2</kbd></button><button data-o="missed">Missed<kbd>3</kbd></button></div>
+      </div>
       <div id="lab_vid_note" class="muted" style="display:none">The video section of this clip is not available for labelling.</div>
       <div id="lab_ai" class="muted" style="display:none;margin-top:10px"></div>
       <div class="step">3 · Save</div>
@@ -656,6 +665,7 @@ function drawOverlay(frame){
 function onVideoFrame(now, meta){
   const v = $('#lab_vid');
   drawOverlay(Math.round(meta.mediaTime * (data?.fps || 60)));
+  if (data){ feetRecord(Math.floor(meta.mediaTime * data.fps + 1e-3)); drawFeet(); }
   if (videoMaster()){ fromVideo = true; seek(meta.mediaTime); fromVideo = false; }
   v.requestVideoFrameCallback(onVideoFrame);
 }
@@ -693,7 +703,7 @@ async function loadSuggestions(clip){
   } catch {}
 }
 async function loadLabels(clip){
-  labelClip = clip; LABELS = []; loadSuggestions(clip);
+  labelClip = clip; LABELS = []; loadSuggestions(clip); loadFeet(clip);
   const v = $('#lab_vid'); $('#lab_vid_note').style.display = 'none'; v.style.display = '';
   v.onerror = () => { v.style.display = 'none'; $('#lab_vid_note').style.display = ''; };
   v.src = `/out/${clip}/video.mp4`;
@@ -703,7 +713,8 @@ async function loadLabels(clip){
   renderLabels();
 }
 function labelKey(k){
-  if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); return; }
+  if (k === 'o'){ setWho(LROLE === 'athlete' ? 'opponent' : 'athlete'); drawFeet(); return; }
+  if (LMODE === 'feet') return;                          // feet mode: F / J are the foot keys
   if (k in LKEY){ LABELS.push({ label: LKEY[k], t: +t.toFixed(3), frame: Math.round(t * data.fps), target: 'head', role: LROLE }); LABELS.sort((a, b) => a.t - b.t); renderLabels(); showTab('l');
     $('#lab_status').textContent = `${LKEY[k].replace('_', ' ')} (${LROLE}) at ${t.toFixed(2)} s added - not saved yet`; }
   else if ({ '1': 'landed', '2': 'blocked', '3': 'missed' }[k] && LABELS.length){
@@ -717,6 +728,68 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   labelKey(e.key.toLowerCase());
 });
+// ---------- feet on the floor: hold F (left) / J (right) while the video plays -> ground truth for foot contacts ----------
+let LMODE = 'punch', FEET = null, feetLast = -1, feetDirty = false;
+const FKEY = { f: false, j: false };
+const feetNew = n => { const o = { n }; for (const r of ['athlete', 'opponent']) o[r] = { l: new Uint8Array(n), r: new Uint8Array(n) }; return o; };
+const feetN = () => Math.ceil(((($('#lab_vid').duration) || duration) + 1) * data.fps);
+function feetEnsure(){ const n = feetN(); if (!FEET || FEET.n < n){ const o = feetNew(n);
+  if (FEET) for (const r of ['athlete', 'opponent']) for (const q of 'lr') o[r][q].set(FEET[r][q]); FEET = o; } }
+function feetRecord(k){            // every video frame passed while playing gets the keys' state (1 down, 2 up)
+  if (LMODE !== 'feet' || !playing || !FEET) { feetLast = -1; return; }
+  feetEnsure();
+  const a = (feetLast >= 0 && k > feetLast && k - feetLast < 30) ? feetLast + 1 : k;
+  for (let i = a; i <= k && i < FEET.n; i++){ FEET[LROLE].l[i] = FKEY.f ? 1 : 2; FEET[LROLE].r[i] = FKEY.j ? 1 : 2; }
+  feetLast = k; feetDirty = true;
+}
+function drawFeet(){
+  const c = $('#feet_tl'); if (!c || LMODE !== 'feet' || !data) return;
+  const W = c.width = c.clientWidth * devicePixelRatio, H = c.height = 92 * devicePixelRatio, g = c.getContext('2d');
+  g.clearRect(0, 0, W, H); feetEnsure();
+  const n = FEET.n, rowH = H / 4, pp = Object.fromEntries(data.people.map(p => [p.role, p]));
+  const rows = [['athlete', 'l'], ['athlete', 'r'], ['opponent', 'l'], ['opponent', 'r']];
+  rows.forEach(([r, q], ri) => {
+    const y = ri * rowH, col = r === 'athlete' ? '#ff5a5f' : '#3ecf8e', arr = FEET[r][q];
+    g.globalAlpha = r === LROLE ? 1 : 0.45;
+    for (let x = 0; x < W; x++){ const i0 = Math.floor(x / W * n), i1 = Math.max(i0 + 1, Math.floor((x + 1) / W * n));
+      let d = 0, u = 0; for (let i = i0; i < i1; i++){ if (arr[i] === 1) d++; else if (arr[i] === 2) u++; }
+      if (d || u){ g.fillStyle = d >= u ? col : '#555'; g.fillRect(x, y + 2, 1, rowH - 9); } }
+    const p = pp[r];                                       // the pipeline's own contacts, thin line
+    if (p?.contacts){ g.fillStyle = col; for (let j = 0; j < p.frames.length; j++){ const cc = p.contacts[j]; if (cc && cc[q === 'l' ? 0 : 1]) g.fillRect(p.frames[j] / n * W, y + rowH - 5, Math.max(1, W / n), 2); } }
+    g.globalAlpha = 1; g.fillStyle = '#9aa0a6'; g.font = `${10 * devicePixelRatio}px system-ui`;
+    g.fillText(`${r === 'athlete' ? 'A' : 'O'} ${q === 'l' ? 'left' : 'right'}`, 4, y + rowH / 2 + 3);
+  });
+  const k = curFrame(); g.fillStyle = '#fff'; g.fillRect(k / n * W, 0, 2, H);
+}
+document.querySelectorAll('#lab_mode [data-m]').forEach(b => b.onclick = () => {
+  LMODE = b.dataset.m; document.querySelectorAll('#lab_mode [data-m]').forEach(x => x.classList.toggle('on', x === b));
+  $('#lab_feet').style.display = LMODE === 'feet' ? '' : 'none'; $('#lab_punch').style.display = LMODE === 'feet' ? 'none' : '';
+  if (LMODE === 'feet' && Math.abs(speed - 1) < 1e-6) document.querySelector('[data-speed="0.25"]').click();
+  b.blur(); drawFeet(); });
+addEventListener('keydown', e => { if (LMODE !== 'feet' || e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase(); if (k in FKEY){ e.preventDefault(); FKEY[k] = true; drawFeet(); } });
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k in FKEY){ FKEY[k] = false; drawFeet(); } });
+addEventListener('blur', () => { FKEY.f = FKEY.j = false; });
+$('#feet_tl').onclick = e => { const r = e.target.getBoundingClientRect(); goFrame(Math.round((e.clientX - r.left) / r.width * FEET.n)); };
+$('#feet_clear').onclick = () => { feetEnsure(); FEET[LROLE].l.fill(0); FEET[LROLE].r.fill(0); feetDirty = true; drawFeet(); $('#feet_clear').blur(); };
+const rle = a => { const out = []; let s = 0; for (let i = 1; i <= a.length; i++) if (i === a.length || a[i] !== a[s]){ if (a[s]) out.push([s, i - 1, a[s]]); s = i; } return out; };
+$('#feet_save').onclick = async () => {
+  feetEnsure(); const feet = {};
+  for (const r of ['athlete', 'opponent']) feet[r] = { l: rle(FEET[r].l), r: rle(FEET[r].r) };
+  try { const res = await fetch(`/api/labels/${labelClip}/feet`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fps: data.fps, n: FEET.n, feet }) });
+        $('#feet_status').textContent = res.ok ? 'saved' : 'not saved (open the viewer from the app)'; if (res.ok) feetDirty = false; }
+  catch { $('#feet_status').textContent = 'not saved (open the viewer from the app)'; }
+  $('#feet_save').blur();
+};
+async function loadFeet(clip){
+  FEET = null; feetDirty = false;
+  try { const r = await fetch(`/api/labels/${clip}/feet`); if (!r.ok) return; const d = await r.json();
+    if (!d.n) return; FEET = feetNew(d.n);
+    for (const [role, fq] of Object.entries(d.feet || {})) for (const q of 'lr') for (const [a, b, st] of (fq[q] || [])) FEET[role][q].fill(st, a, b + 1);
+  } catch {}
+  drawFeet();
+}
 document.querySelectorAll('#lab_btns [data-l]').forEach(b => b.onclick = () => { labelKey(b.dataset.l); b.blur(); });
 document.querySelectorAll('#lab_out [data-o]').forEach(b => b.onclick = () => { labelKey({ landed: '1', blocked: '2', missed: '3' }[b.dataset.o]); b.blur(); });
 let stepTarget = null;            // frame to land on after a pause triggered by a frame step / slider
