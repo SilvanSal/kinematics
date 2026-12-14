@@ -562,12 +562,13 @@ const fmt = (v, d = 2) => v === undefined || v === null ? '–' : (+v).toFixed(d
 const PNAME = { peak_fist_speed_fit:['Fist speed','m/s',1], time_to_extension:['Out','ms',0], return_time:['Back','ms',0], elbow_at_extension:['Elbow','°',0],
   pelvis_rotation_markers:['Hip turn','°',0], chest_rotation:['Chest turn','°',0], shoulder_lead_ms:['Shoulder lead','ms',0], guard_drop_m:['Guard drop','cm',0],
   com_margin_at_extension:['Balance margin','cm',0] };
+const roleName = r => (data?.names?.[r]) || (r === 'athlete' ? 'Athlete' : 'Opponent');
 function eventsCard(){
   // knockdowns + landed hits of both fighters (clickable)
   const rows = [];
   for (const p of data.people){
-    for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> · ${p.role === 'athlete' ? 'Athlete' : 'Opponent'} <span class="muted">· ${k.parts.join(', ')}</span>`]);
-    for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `<span style="color:${p.role === 'athlete' ? 'var(--ath)' : 'var(--opp)'};font-weight:600">${p.role === 'athlete' ? 'Athlete' : 'Opponent'}</span> ${h.hand === 'l' ? 'left' : 'right'} → ${h.target} <span class="muted">· ${h.glove_speed} m/s · head +${Math.round(h.head_shift_cm)} cm</span>`]);
+    for (const k of p.knockdowns || []) rows.push([k.frame_start, `<b style="color:#ff6b6b">${k.kind.toUpperCase()}</b> · ${roleName(p.role)} <span class="muted">· ${k.parts.join(', ')}</span>`]);
+    for (const h of (p.hits || []).filter(h => h.outcome === 'landed')) rows.push([h.frame, `<span style="color:${p.role === 'athlete' ? 'var(--ath)' : 'var(--opp)'};font-weight:600">${roleName(p.role)}</span> ${h.hand === 'l' ? 'left' : 'right'} → ${h.target} <span class="muted">· ${h.glove_speed} m/s · head +${Math.round(h.head_shift_cm)} cm</span>`]);
   }
   if (!rows.length) return '';
   rows.sort((a, b) => a[0] - b[0]);
@@ -740,6 +741,10 @@ async function loadClip(name){
   data = window.__INLINE__?.clips?.[name] ?? await (await fetch(`data/${name}.json`)).json();
   for (const p of people) scene.remove(p.root);
   people = data.people.map(p => new Person(p, data.fps, data.kp_names));
+  if (!data.names?.athlete && / vs\. /.test(data.title || '')){           // older data: names from the title
+    const [a, o] = data.title.replace(/\s*\(.*\)$/, '').split(' vs. '); data.names = { athlete: a, opponent: o };
+  }
+  $('#lab_who_a').textContent = roleName('athlete'); $('#lab_who_o').textContent = roleName('opponent');
   await Promise.all(people.map(p => p.init(data.rig)));
   duration = Math.max(...people.map(p => p.t0 + (p.n - 1) / data.fps)); tStart = Math.min(...people.map(p => p.t0));
   $('#slider').min = tStart; $('#slider').max = duration;

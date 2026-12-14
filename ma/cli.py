@@ -454,7 +454,8 @@ def main():
     from . import viewer_data as VD
     VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig,
              calib=calib, cam_motion=cam_motion, qa=qa_reports, analytics=analytics,
-             title=VD.clip_title(vp.stem, args.fighter, args.opponent_fighter))
+             title=VD.clip_title(vp.stem, args.fighter, args.opponent_fighter),
+             names={"athlete": args.fighter, "opponent": args.opponent_fighter})
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 
