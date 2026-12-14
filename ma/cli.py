@@ -225,9 +225,10 @@ def main():
                     else:
                         RING.place(sk, list(roles), cam_, ring_info, fps, feet_on_canvas=FEET_ON_CANVAS, ropes=ROPES_RULE)
                         CC.report("ring frame", sk, list(roles), cam_, tracks, fps)
-                        for t_ in roles:
-                            RING.ground_snap(sk[t_], fps, name=roles[t_])
-                        CC.report("feet on the canvas", sk, list(roles), cam_, tracks, fps)
+                        if not ring_info.get("pseudo"):    # no real canvas: the floor guess is too rough to snap to
+                            for t_ in roles:
+                                RING.ground_snap(sk[t_], fps, name=roles[t_])
+                            CC.report("feet on the canvas", sk, list(roles), cam_, tracks, fps)
                         if FOOT_LOCK:
                             for t_ in roles:
                                 RING.foot_lock(sk[t_], fps, name=roles[t_])

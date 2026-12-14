@@ -354,7 +354,7 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True, s
     k = ring["focal_scale"]
     # RING SIZE from the fighters' known heights: if the fighters must shrink on average to stand on the canvas,
     # the assumed canvas (7.3 m) is too small - scale the ring (and the whole floor) instead of the fighters.
-    if scale_to_canvas and not feet_on_canvas and len(tids) >= 2 and not ring.get("world_scale"):
+    if scale_to_canvas and not feet_on_canvas and len(tids) >= 2 and not ring.get("world_scale") and not ring.get("pseudo"):
         M0, o0 = world_matrix(ring, cam)
         sizes = []
         for t in tids:
