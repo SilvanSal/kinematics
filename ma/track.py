@@ -151,7 +151,14 @@ def _colour_dist(a, b):
     return float(np.linalg.norm((a - b) * w)) if a is not None and b is not None else 1e9
 
 
-def stitch(tracks, tid, exclude, fps, video, max_gap_s=1.5, max_colour=25.0, log=True):
+def _similar_size(a, b, lo=0.6, hi=1.6):
+    """Median box heights within a factor (a fighter is never re-joined with a small person in the crowd)."""
+    ha = np.median(a["boxes"][:, 3] - a["boxes"][:, 1])
+    hb = np.median(b["boxes"][:, 3] - b["boxes"][:, 1])
+    return lo <= hb / max(ha, 1.0) <= hi
+
+
+def stitch(tracks, tid, exclude, fps, video, max_gap_s=1.5, max_colour=30.0, log=True):
     """Re-join a fighter whose track broke (referee or the other fighter in front of him, camera cut-away):
     a track that starts within max_gap_s after this one ends, where it ended, with similar colours (trunks, skin).
     Gap frames get interpolated boxes and zero-confidence keypoints (flagged 'occluded'). Returns merged ids."""
@@ -177,7 +184,7 @@ def stitch(tracks, tid, exclude, fps, video, max_gap_s=1.5, max_colour=25.0, log
             b0 = c["boxes"][0]
             w = max(lb[2] - lb[0], 1.0)
             dx = abs((b0[0] + b0[2]) / 2 - (lb[0] + lb[2]) / 2) / w
-            if dx > 1.5:
+            if dx > 1.5 or not _similar_size(t, c):
                 continue
             cs = np.linspace(0, len(c["frames"]) - 1, min(12, len(c["frames"]))).astype(int)
             cc = _trunks(video, c["frames"][cs], c["kp"][cs])
@@ -207,6 +214,50 @@ def stitch(tracks, tid, exclude, fps, video, max_gap_s=1.5, max_colour=25.0, log
         merged.append(k)
         if log:
             print(f"      track {tid}: continued by track {k} after {len(gap)} hidden frames "
+                  f"({len(gap) / fps:.2f} s, trunks colour difference {sim:.0f})")
+    # ---- backwards: the fighter's earlier piece (a track that ENDS shortly before this one starts)
+    while True:
+        start = int(t["frames"][0])
+        fb = t["boxes"][0]
+        sel = np.linspace(0, len(t["frames"]) - 1, min(24, len(t["frames"]))).astype(int)
+        ref = _trunks(video, t["frames"][sel], t["kp"][sel], n=12)
+        best = None
+        for k, c in tracks.items():
+            if k == tid or k in exclude or k in merged:
+                continue
+            en = int(c["frames"][-1])
+            if not (start - max_gap_s * fps <= en < start) or len(c["frames"]) < 0.3 * fps:
+                continue
+            b1 = c["boxes"][-1]
+            w = max(fb[2] - fb[0], 1.0)
+            dx = abs((b1[0] + b1[2]) / 2 - (fb[0] + fb[2]) / 2) / w
+            if dx > 1.5 or not _similar_size(t, c):
+                continue
+            cs = np.linspace(0, len(c["frames"]) - 1, min(12, len(c["frames"]))).astype(int)
+            cc = _trunks(video, c["frames"][cs], c["kp"][cs])
+            cd = _colour_dist(ref, cc)
+            if any(_colour_dist(o_ref, cc) < cd for o_ref in others):
+                continue
+            score = -cd / 25 - 0.3 * dx - 0.3 * (start - en) / fps
+            if cd <= max_colour and (best is None or score > best[0]):
+                best = (score, k, cd, en)
+        if best is None:
+            break
+        _, k, sim, en = best
+        c = tracks[k]
+        gap = np.arange(en + 1, start)
+        occ_t = t.get("occluded", np.zeros(len(t["frames"]), bool))
+        if len(gap):
+            gb = np.stack([np.interp(gap, [en, start], [c["boxes"][-1][j], fb[j]]) for j in range(4)], 1)
+            gk = np.zeros((len(gap),) + t["kp"].shape[1:])
+        else:
+            gb, gk = np.zeros((0, 4)), np.zeros((0,) + t["kp"].shape[1:])
+        t = {"frames": np.r_[c["frames"], gap, t["frames"]], "boxes": np.r_[c["boxes"], gb, t["boxes"]],
+             "kp": np.r_[c["kp"], gk, t["kp"]],
+             "occluded": np.r_[np.zeros(len(c["frames"]), bool), np.ones(len(gap), bool), occ_t]}
+        merged.append(k)
+        if log:
+            print(f"      track {tid}: earlier part is track {k}, {len(gap)} hidden frames before "
                   f"({len(gap) / fps:.2f} s, trunks colour difference {sim:.0f})")
     tracks[tid] = t
     return merged

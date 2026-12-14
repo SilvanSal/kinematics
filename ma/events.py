@@ -149,17 +149,13 @@ def detect_punches(sk, fps, stance_override=None, realtime=True):
             nose = xyz_s[:, J["nose"]]
             reasons = []
             ext_s, ret_s = (p - a) / fps, (e - p) / fps
-            if not (0.06 <= ext_s <= 0.40):
+            # timing rules only make sense in real time (slow motion stretches every punch)
+            if realtime and not (0.06 <= ext_s <= 0.40):
                 reasons.append(f"extension {ext_s * 1000:.0f} ms outside 60-400 ms")
-            if not len(after) or ret_s > 0.6:
+            if realtime and (not len(after) or ret_s > 0.6):
                 reasons.append("fist does not come back within 0.6 s")
-            if np.linalg.norm(W[a] - nose[a]) > 0.42:
-                reasons.append("does not start from the guard (fist far from the head)")
-            g0 = max(0, a - int(1.0 * fps))
-            guard = (np.linalg.norm(xyz_s[g0:a + 1, J["l_wrist"]] - nose[g0:a + 1], axis=1) < 0.45) & \
-                    (np.linalg.norm(xyz_s[g0:a + 1, J["r_wrist"]] - nose[g0:a + 1], axis=1) < 0.45)
-            if guard.mean() < 0.3:
-                reasons.append("no guard held in the second before")
+            # (guard rules removed 2026-12-14: style-dependent - a low-guard fighter like Ali lost every punch;
+            #  the learned classifier from the user's labels decides instead)
             if W[p, 1] > nose[p, 1] + 0.08:
                 reasons.append("hand above eye level at extension (raise / stretch)")
             pel_p = (xyz_s[p, J["l_hip"]] + xyz_s[p, J["r_hip"]]) / 2

@@ -612,3 +612,53 @@ def pseudo_ring(cam, sk, tids):
     cx, cz = float(np.median(pel[:, 0])), float(np.median(pel[:, 2]))
     return dict(yaw=0.0, tilt=[0.0, 0.0], center=[cx, cz], cam_height=float(-cam["floor_y"]), focal_scale=1.0,
                 half=3.65, pseudo=True, edges={}, edge_err_cm={})
+
+
+def floor_follow(s, fps, window_s=1.0, log=True, name=""):
+    """Feet on the floor where the floor is only estimated (no canvas visible): (1) the lowest foot point over
+    +-window_s is the floor contact -> a slow vertical correction removes floating without flattening jumps;
+    (2) NOTHING may go below the floor - any body point (a fighter going down, feet in the air) lifts him."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+    from .pose3d_sam import K
+    soles = [K[n] for n in ("l_heel", "r_heel", "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe")]
+    k = s["kp3d"]
+    n = len(k)
+    w = max(3, int(2 * window_s * fps) | 1)
+    sole = k[:, soles, 1].min(1)
+    floor = uniform_filter1d(minimum_filter1d(sole, w, mode="nearest"), w, mode="nearest")
+    dy = -floor                                                  # slow: the floor contact goes to height 0
+    d = np.zeros((n, 3))
+    d[:, 1] = dy
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d)
+    if log:
+        print(f"      floor ({name}): slow correction median {np.median(np.abs(dy)) * 100:.0f} cm")
+
+
+def no_sink(s, fps, log=True, name=""):
+    """Nothing below the floor: if any body point (head, hand, hip of a fighter going down) is below the canvas,
+    the fighter is lifted just enough (widened a little in time so he does not pop)."""
+    from scipy.ndimage import maximum_filter1d, uniform_filter1d
+    k = s["kp3d"]
+    n = len(k)
+    pts = k[:, :70, 1]
+    if "markers" in s and s["markers"] is not None and len(s["markers"]) == n:
+        pts = np.concatenate([pts, s["markers"][..., 1]], 1)
+    need = np.maximum(0.0, -pts.min(1))
+    if not need.any():
+        return
+    w = max(3, int(0.1 * fps) | 1)
+    lift = np.maximum(uniform_filter1d(maximum_filter1d(need, w, mode="nearest"), w, mode="nearest"), need)
+    d = np.zeros((n, 3))
+    d[:, 1] = lift
+    for key in ("kp3d", "joints", "markers"):
+        if key in s and s[key] is not None and len(s[key]) == n:
+            s[key] = s[key] + d[:, None, :]
+    s["xyz"] = s["kp3d"]
+    shift_cam(s, d)
+    if log:
+        print(f"      no sinking ({name}): lifted out of the floor in {np.mean(lift > 0.005):.0%} of frames, "
+              f"max {lift.max() * 100:.0f} cm")
