@@ -146,7 +146,8 @@ def write_index(vdir):
 
 
 def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_names, glbs=None, rig=None,
-          calib=None, cam_motion=None, qa=None, display_upsample=3, analytics=None, title=None, names=None):
+          calib=None, cam_motion=None, qa=None, display_upsample=3, analytics=None, title=None, names=None,
+          timebase=None):
     people = []
     # virtual markers (anatomical landmarks) travel with the keypoints, as extra points named "m_<landmark>"
     mnames = next((sk[t_]["marker_names"] for t_ in roles if "marker_names" in sk[t_]), None)
@@ -314,7 +315,7 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         p.pop("_gv", None)
     ring_scale = next((float(sk[t_].get("ring_scale", 1.0)) for t_ in roles if sk[t_].get("in_ring")), 1.0)
     ring_pseudo = any(sk[t_].get("ring_pseudo") for t_ in roles)
-    data = {"title": title or vp.stem, "names": names or {}, "ring_scale": ring_scale, "ring_pseudo": ring_pseudo, "version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
+    data = {"title": title or vp.stem, "names": names or {}, "timebase": timebase or {}, "ring_scale": ring_scale, "ring_pseudo": ring_pseudo, "version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:
         lm = ROOT / "models" / "mhr" / "landmarks_lod3.json"

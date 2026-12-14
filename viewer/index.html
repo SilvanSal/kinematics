@@ -817,7 +817,9 @@ function seek(time){
   syncVideo();
   $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
   document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
-  $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}× · ${fps} fps`;
+  const sm = data.timebase?.slow_motion ? data.timebase.slowmo_factor : 0;
+  $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${speed}× · ${fps} fps`
+    + (sm ? ` · SLOW MOTION ×${sm.toFixed(1)}: real time ${(t / sm).toFixed(2)} s, speeds shown in real time` : '');
 }
 
 // camera presets relative to the athlete's forward direction

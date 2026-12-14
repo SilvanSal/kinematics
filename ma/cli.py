@@ -50,7 +50,9 @@ def main():
     ap.add_argument("--athlete", type=int, default=1, help="number from the selection image")
     ap.add_argument("--opponent", type=int, default=None)
     ap.add_argument("--athlete-name", default=None)
-    ap.add_argument("--time-base", default="unknown", choices=["realtime", "slowmo", "unknown"])
+    ap.add_argument("--time-base", default="auto", choices=["auto", "realtime", "slowmo", "unknown"],
+                    help="auto: slow motion is detected from the speed of the fastest movements (ma/timebase.py)")
+    ap.add_argument("--title", default=None, help="video title (a 'slow motion' title is extra evidence)")
     ap.add_argument("--stance", default=None, choices=["orthodox", "southpaw"], help="override auto stance")
     ap.add_argument("--backend", default="mediapipe", choices=["mediapipe", "sam3d"], help="3D model")
     ap.add_argument("--calibrate", default="auto", choices=["auto", "on", "off"],
@@ -128,6 +130,15 @@ def main():
         m_ = track.stitch(tracks, tid_, [t_ for t_ in roles if t_ != tid_], fps, vp)
         if m_:
             stitched[tid_] = m_
+    # ---- time base: real time or slow motion (and by how much), from the fastest wrist movements in the image
+    from . import timebase as TB
+    tb = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base)
+    fps_phys = fps * tb["factor"]                    # frames per REAL second: every physical value uses this
+    args.time_base = "slowmo" if tb["slow_motion"] else ("realtime" if args.time_base in ("auto", "realtime") else args.time_base)
+    ev_ = tb["evidence"]
+    print(f"      time base: {'SLOW MOTION x%.1f' % tb['factor'] if tb['slow_motion'] else 'real time'} ({tb['method']}; "
+          f"fast wrist movements {ev_['wrist_p95_bh_per_s'] or float('nan'):.1f} body heights/s, real-time fights ~{ev_['reference']})")
+    (out / "timebase.json").write_text(json.dumps(tb, indent=1), encoding="utf-8")
     # optional LLM: where are the selected fighters in frames our tracker lost? (e.g. hidden behind the other one)
     llm_added = {}
     if args.llm in ("find", "full"):
@@ -310,17 +321,19 @@ def main():
     if args.backend == "sam3d":
         from . import knockdown as KD, pose3d_sam as _psn
         for tid, role in roles.items():
-            sk[tid]["knockdowns"] = KD.detect(sk[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps, sk[tid]["frames"])
+            sk[tid]["knockdowns"] = KD.detect(sk[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps_phys, sk[tid]["frames"])
+            for e_ in sk[tid]["knockdowns"]:                 # times shown on the video's clock
+                e_["t_start"] = round(e_["frame_start"] / fps, 2)
             for e_ in sk[tid]["knockdowns"]:
                 print(f"      {e_['kind'].upper()}: {role} at {e_['t_start']:.2f} s ({', '.join(e_['parts'])})")
     # hits: a glove arriving fast at the opponent's head / torso, and what it did to him (provisional thresholds)
     if args.backend == "sam3d" and len(roles) == 2:
         from . import impacts as IMP, pose3d_sam as _psh
-        if args.time_base != "realtime":            # slow motion / unknown: speeds are not physical, judge by contact + reaction
+        if args.time_base == "unknown":             # no time base at all: speeds not physical, judge by contact + reaction
             IMP.PUNCH_SPEED = IMP.PUNCH_SPEED_2D = 0.0
         (ta, ra), (tb, rb) = list(roles.items())
         for x_, y_, r_ in ((ta, tb, ra), (tb, ta, rb)):
-            sk[x_]["hits"] = IMP.detect(sk[x_]["kp3d"][:, :70], sk[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps,
+            sk[x_]["hits"] = IMP.detect(sk[x_]["kp3d"][:, :70], sk[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps_phys,
                                         sk[x_]["frames"], sk[y_]["frames"],
                                         kp2dA=sk[x_].get("kp2d"), kp2dB=sk[y_].get("kp2d"))
             for h_ in sk[x_]["hits"]:
@@ -339,8 +352,8 @@ def main():
         try:
             fi_ = LLM.fighters_for_prompt(vp, tracks, roles, fighter_info)
             findings_ = LLM.findings_text(sk, roles, fps)
-            info_ = (f"{vi['n_frames']} frames at {fps:.0f} fps, time base {args.time_base}"
-                     f"{', SLOW MOTION' if args.time_base != 'realtime' else ''}")
+            info_ = (f"{vi['n_frames']} frames at {fps:.0f} fps" + (f", SLOW MOTION about x{tb['factor']:.1f} (real time is "
+                     f"{tb['factor']:.1f}x faster than the video)" if tb["slow_motion"] else ", real time"))
             extra_ = [h_["frame"] for t_ in roles for h_ in sk[t_].get("hits", [])] + \
                      [k_["frame_start"] for t_ in roles for k_ in sk[t_].get("knockdowns", [])]
             ans_, meta_ = LLM.review(vp, sk, roles, fi_, fps, info_, findings_, model=args.llm_model, extra_frames=extra_)
@@ -420,14 +433,14 @@ def main():
 
     events_by_tid, combos_by_tid, meta = {}, {}, {}
     for tid in roles:
-        evs, m = E.detect_punches(sk[tid], fps, stance_override=args.stance if roles[tid] == "athlete" else None,
-                                  realtime=args.time_base == "realtime")
+        evs, m = E.detect_punches(sk[tid], fps_phys, stance_override=args.stance if roles[tid] == "athlete" else None,
+                                  realtime=args.time_base in ("realtime", "slowmo"))
         from . import body_params, footwork as FW
-        evs = body_params.augment(evs, sk[tid], fps)
+        evs = body_params.augment(evs, sk[tid], fps_phys)
         evs = QA.flag_events(evs, qa_reports[tid])
         sk_fw = dict(sk[tid], J=sk[tid].get("J", pose3d.J),
                      xyz=sk[tid]["xyz"] + sk[tid].get("root", np.zeros((len(sk[tid]["xyz"]), 3)))[:, None, :])
-        fw = FW.analyse(sk_fw, fps, m.get("forward", [0, 0, 1]))
+        fw = FW.analyse(sk_fw, fps_phys, m.get("forward", [0, 0, 1]))
         m["footwork"] = fw
         print(f"      footwork: {fw['summary']}")
         events_by_tid[tid], meta[tid] = evs, m
@@ -450,7 +463,7 @@ def main():
     for tid, role in roles.items():
         if role != "athlete":
             continue
-        analytics[tid] = AN.analyse(sk[tid], fps, events_by_tid[tid], combos_by_tid[tid], meta[tid].get("footwork"),
+        analytics[tid] = AN.analyse(sk[tid], fps_phys, events_by_tid[tid], combos_by_tid[tid], meta[tid].get("footwork"),
                                     qa_reports.get(tid), cam_motion, args.time_base, calibrated=tid in calib)
         (out / "analytics.json").write_text(json.dumps(analytics[tid], indent=1, default=float), encoding="utf-8")
         w_ = [w["title"] for w in analytics[tid]["weaknesses"] if w.get("status") == "found"]
@@ -518,7 +531,8 @@ def main():
     VD.build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, args.backend, names, glbs, rig,
              calib=calib, cam_motion=cam_motion, qa=qa_reports, analytics=analytics,
              title=VD.clip_title(vp.stem, args.fighter, args.opponent_fighter),
-             names={"athlete": args.fighter, "opponent": args.opponent_fighter})
+             names={"athlete": args.fighter, "opponent": args.opponent_fighter},
+             timebase={"slowmo_factor": tb["factor"], "slow_motion": tb["slow_motion"], "method": tb["method"]})
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 

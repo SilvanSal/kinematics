@@ -164,7 +164,10 @@ def stage_analyse(jid):
         job = _load()[jid]
         f = job.get("fighters", {})
         args = [job["video"], "--backend", "sam3d", "--athlete", str(job["athlete"]),
-                "--time-base", "realtime" if job.get("realtime", True) else "unknown", "--source", job["url"]]
+                "--time-base", job.get("time_base") or ("auto" if job.get("realtime", True) else "slowmo"),
+                "--source", job["url"]]
+        if (job.get("meta") or {}).get("title"):
+            args += ["--title", job["meta"]["title"]]
         if job.get("opponent"):
             args += ["--opponent", str(job["opponent"])]
         if f.get("athlete"):
@@ -202,6 +205,7 @@ class NewJob(BaseModel):
     realtime: bool = True
     keep_video: bool = False
     llm: bool = False                  # optional DeepSeek check (ma/llm.py)
+    time_base: str = "auto"            # auto (detected from the movement speed) | realtime | slowmo
 
 
 class Pick(BaseModel):

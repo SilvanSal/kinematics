@@ -157,7 +157,10 @@
           <div class="field"><label for="opponent">Opponent</label><input type="text" id="opponent" placeholder="e.g. Peter McNeeley (optional)"></div>
         </div>
         <div class="cols2" style="margin-bottom:16px">
-          <label class="toggle"><input type="checkbox" id="realtime" checked><div><b>Real time</b><span>Untick for slow-motion footage (speeds would be wrong)</span></div></label>
+          <div class="toggle" style="cursor:default;display:block"><b style="font-size:13px">Speed</b>
+            <select id="timebase" style="margin-top:6px;width:100%;background:var(--card);color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:6px 8px;font:inherit">
+              <option value="auto" selected>Detect automatically (slow motion from the movement speed)</option>
+              <option value="realtime">Real time</option><option value="slowmo">Slow motion</option></select></div>
           <label class="toggle"><input type="checkbox" id="keep"><div><b>Keep the original video</b><span>The analysed section is always kept for labelling</span></div></label>
         </div>
         <label class="toggle" id="llmtog" style="margin-bottom:16px"><input type="checkbox" id="llm"><div><b>AI check (DeepSeek) <span class="badge" id="llmmodel"></span></b>
@@ -220,7 +223,7 @@ const timeOk = v => !v || /^\d{1,2}(:\d{1,2}){0,2}$/.test(v);
 $('#go').onclick = async () => {
   const body = { url: $('#url').value.trim(), start: $('#start').value.trim() || null, end: $('#end').value.trim() || null,
     athlete_name: $('#athlete').value.trim() || null, opponent_name: $('#opponent').value.trim() || null,
-    realtime: $('#realtime').checked, keep_video: $('#keep').checked, llm: $('#llm').checked };
+    realtime: $('#timebase').value !== 'slowmo', time_base: $('#timebase').value, keep_video: $('#keep').checked, llm: $('#llm').checked };
   const err = $('#formerr'); err.textContent = '';
   if (!/youtu\.?be/.test(body.url)) return err.textContent = 'Paste a YouTube link first.';
   if (!timeOk(body.start) || !timeOk(body.end)) return err.textContent = 'Times as m:ss, e.g. 1:05.';
