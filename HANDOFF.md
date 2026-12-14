@@ -162,6 +162,13 @@ GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALL
   43 -> 13 frames, the rest gloves on arms (blocking contact in clinches), feet/video unchanged. Slide
   unchanged, overlap 0. 3D body rotations smoothed before the IK (not at export). `MA_DUMP_IK=<file>` saves the state
   before the IK for quick iteration.
+- **Speed curve (edited clips change speed)**: Ali-Frazier starts near real time (~x1.3) and slows to x3-6 towards
+  the knockdown (one factor was wrong at both ends; user noticed). `timebase.curve`: wrist-speed factor in 4 s
+  windows, smoothed, 1..10; `real_times` = fight clock per video frame; `timebase.warp` resamples each fighter's arrays
+  onto a uniform REAL-time grid (fps samples per real second, 'frames' stay video frame numbers) -> knockdowns, hits,
+  punches, body params, footwork, analytics all run on it (physical speeds), results keep video frames / video-clock
+  times. Smoothing / IK / AI check use the median (`fps_phys`). Viewer: 'real time' follows the curve while playing,
+  HUD shows the fight clock; the 'x' field scales the whole curve (median = the value) and is saved per clip.
 - Slow-motion factor by hand: user says Ali-Frazier is clearly faster than the measured x2.3 (wrist-speed estimate
   too low for this clip). Viewer field 'real time x[..]' -> POST /api/timebase/<clip> -> data/timebase_overrides.json;
   `cli --slowmo-factor` or the override wins over the measurement in the next analysis.

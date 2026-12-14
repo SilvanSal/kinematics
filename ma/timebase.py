@@ -74,3 +74,92 @@ def estimate(tracks, tids, fps, title=None, user_choice="auto", user_factor=None
         f = float(np.clip(speed_factor or 2.0, 1.5, 10.0))
         return dict(factor=f, slow_motion=True, method="title / user + measured", evidence=ev)
     return dict(factor=1.0, slow_motion=False, method="measured: real time", evidence=ev)
+
+
+# ---------------------------------------------------------------- speed that changes within a clip
+def _wrist_speeds(tracks, tids, fps, min_conf=0.5):
+    """(video frame, 2D wrist speed in body heights / s) samples of the given people."""
+    F, V = [], []
+    for tid in tids:
+        t = tracks[tid]
+        kp, boxes, fr = np.asarray(t["kp"]), np.asarray(t["boxes"]), np.asarray(t["frames"])
+        if len(fr) < 10:
+            continue
+        bh = float(np.median(boxes[:, 3] - boxes[:, 1]))
+        ok = (kp[1:, [9, 10], 2] > min_conf) & (kp[:-1, [9, 10], 2] > min_conf) & (np.diff(fr) == 1)[:, None]
+        sp = np.linalg.norm(np.diff(kp[:, [9, 10], :2], axis=0), axis=-1) / max(bh, 1.0) * fps
+        for j in range(2):
+            F.append(fr[1:][ok[:, j]])
+            V.append(sp[ok[:, j], j])
+    return (np.concatenate(F), np.concatenate(V)) if F else (np.zeros(0), np.zeros(0))
+
+
+def curve(tracks, tids, fps, n_frames, base, win_s=4.0, step_s=0.5, min_samples=60):
+    """Slow-motion factor per video frame (edited clips speed up / slow down, e.g. a replay that slows towards the
+    knockdown). Same measure as estimate() in sliding windows of win_s video seconds; smoothed; clipped to 1..10.
+    base: the clip's estimate() result. Real-time clips -> all 1. A user factor scales the curve (median = it)."""
+    f = np.full(n_frames, float(base["factor"]))
+    if not base.get("slow_motion"):
+        return np.ones(n_frames)
+    F, V = _wrist_speeds(tracks, tids, fps)
+    if len(F) < min_samples:
+        return f
+    half, step = int(win_s * fps / 2), max(1, int(step_s * fps))
+    cs, fs = [], []
+    for c in range(0, n_frames, step):
+        m = (F >= c - half) & (F < c + half)
+        if m.sum() >= min_samples:
+            cs.append(c)
+            fs.append(REF_P95 / max(np.percentile(V[m], 95), 1e-3))
+    if len(cs) < 2:
+        return f
+    from scipy.ndimage import gaussian_filter1d
+    g = np.interp(np.arange(n_frames), cs, np.clip(fs, 1.0, 10.0))
+    g = np.clip(gaussian_filter1d(g, sigma=win_s * fps / 4, mode="nearest"), 1.0, 10.0)
+    if str(base.get("method", "")).startswith("user"):
+        g = g * base["factor"] / np.median(g)
+    return np.clip(g, 1.0, 20.0)
+
+
+def real_times(fac, fps):
+    """Real time (s) of each video frame: the clock of the fight, not of the video."""
+    dt = 1.0 / (fps * np.asarray(fac, float))
+    return np.concatenate([[0.0], np.cumsum(dt[:-1])])
+
+
+def warp(s, tr, fps):
+    """One fighter's per-frame arrays resampled on a uniform REAL-time grid (fps samples per real second), so every
+    speed / duration measured on it is physical. 'frames' stay video frame numbers (nearest), so results point to the
+    right moment in the video. tr: real time of every video frame."""
+    fr = np.asarray(s["frames"]).astype(int)
+    n = len(fr)
+    tt = tr[np.clip(fr, 0, len(tr) - 1)]
+    if n < 2:
+        return dict(s)
+    grid = np.arange(tt[0], tt[-1] + 1e-9, 1.0 / fps)
+    x = np.interp(grid, tt, np.arange(n))                     # fractional index into the track
+    i0 = np.clip(np.floor(x).astype(int), 0, n - 1)
+    i1 = np.clip(i0 + 1, 0, n - 1)
+    w = (x - i0)
+    near = np.clip(np.round(x).astype(int), 0, n - 1)
+    out = {}
+    for k, v in s.items():
+        if k == "frames":
+            out[k] = fr[near]
+            continue
+        a = v if isinstance(v, np.ndarray) else None
+        if a is None and isinstance(v, list) and len(v) == n and len(v) and isinstance(v[0], (list, np.ndarray, float, int, bool)):
+            try:
+                a = np.asarray(v)
+            except ValueError:
+                a = None
+        if a is None or a.ndim == 0 or len(a) != n or a.dtype == object:
+            out[k] = v
+            continue
+        if np.issubdtype(a.dtype, np.floating):
+            ww = w.reshape((-1,) + (1,) * (a.ndim - 1))
+            out[k] = a[i0] * (1 - ww) + a[i1] * ww
+        else:
+            out[k] = a[near]
+    out["warped"] = True
+    return out

@@ -263,6 +263,17 @@ function legend(){
 // ---------- people ----------
 let LANDMARKS = null;
 let data, people = [], t = 0, duration = 1, tStart = 0, playing = false, speed = 1, trailMode = 'punch', showJoints = false;
+let rtMode = false, rtScale = 1, rtCum = null;            // 'real time' playback along the clip's speed curve
+const curveAt = tt => { const tb = data?.timebase; if (!tb?.slow_motion) return 1;
+  if (!tb.curve) return tb.slowmo_factor * rtScale;
+  const i = Math.min(tb.curve.length - 1, Math.max(0, Math.floor(tt * data.fps / (tb.curve_every || 1))));
+  return tb.curve[i] * rtScale; };
+const realTime = tt => { const tb = data?.timebase; if (!tb?.slow_motion) return tt;          // the fight's clock
+  if (!tb.curve) return tt / (tb.slowmo_factor * rtScale);
+  const k = tb.curve_every || 1, dt = k / data.fps;
+  if (!rtCum){ rtCum = [0]; for (const f of tb.curve) rtCum.push(rtCum[rtCum.length - 1] + dt / f); }
+  const x = tt / dt, i = Math.min(tb.curve.length - 1, Math.floor(x));
+  return (rtCum[i] + (x - i) * dt / tb.curve[i]) / rtScale; };
 class Pool {            // reusable scene objects: per frame begin() -> get() ... -> end() hides the unused ones
   constructor(group, make){ this.group = group; this.make = make; this.items = []; this.i = 0; }
   begin(){ this.i = 0; }
@@ -762,7 +773,8 @@ async function loadClip(name){
   const rs = data.ring_scale || 1; envGroup.scale.set(rs, 1, rs);       // ring size estimated from the fighters' heights
   { const sm_ = data.timebase?.slow_motion ? data.timebase.slowmo_factor : 0, rb = $('#rtbtn');   // slow motion: real-speed button
     rb.style.display = sm_ ? '' : 'none'; rb.dataset.speed = sm_ ? sm_.toFixed(3) : '1';
-    rb.textContent = 'real time ×'; const f_ = $('#rtf'); f_.style.display = sm_ ? '' : 'none'; f_.value = sm_ ? sm_.toFixed(1) : ''; }
+    rb.textContent = 'real time ×'; const f_ = $('#rtf'); f_.style.display = sm_ ? '' : 'none'; f_.value = sm_ ? sm_.toFixed(1) : '';
+    rtMode = false; rtScale = 1; rtCum = null; }
   envGroup.traverse(o => { if (/rope|post|corner/.test(o.name || '')) o.visible = !data.ring_pseudo; });   // ring not seen: no ropes
   if (!data.names?.athlete && / vs\. /.test(data.title || '')){           // older data: names from the title
     const [a, o] = data.title.replace(/\s*\(.*\)$/, '').split(' vs. '); data.names = { athlete: a, opponent: o };
@@ -820,9 +832,9 @@ function seek(time){
   syncVideo();
   $('#punchlabel').textContent = active ? `${active.token} · ${NAMES[active.label]||''} · ${active.target}` : '';
   document.querySelectorAll('.ev').forEach(el => { const a = data.people.find(p=>p.role==='athlete').events[+el.dataset.i]; el.classList.toggle('active', a===active); });
-  const sm = data.timebase?.slow_motion ? data.timebase.slowmo_factor : 0;
+  const sm = data.timebase?.slow_motion ? curveAt(t) : 0;
   $('#hud').textContent = `t = ${t.toFixed(3)} s · video frame ${(t*data.fps).toFixed(1)} · ${+speed.toFixed(2)}× · ${fps} fps`
-    + (sm ? ` · SLOW MOTION ×${sm.toFixed(1)}: real time ${(t / sm).toFixed(2)} s, speeds shown in real time` : '');
+    + (sm ? ` · SLOW MOTION here ×${sm.toFixed(1)}: fight clock ${realTime(t).toFixed(2)} s, speeds shown in real time` : '');
 }
 
 // camera presets relative to the athlete's forward direction
@@ -839,13 +851,14 @@ $('#play').onclick = () => { setPlay(!playing); $('#play').blur(); };
 $('#prev').onclick = () => { goFrame(curFrame() - 1); $('#prev').blur(); }; $('#next').onclick = () => { goFrame(curFrame() + 1); $('#next').blur(); };
 $('#rtf').onchange = async e => {          // user's slow-motion factor: play with it now, save it for the next analysis
   const f = Math.min(20, Math.max(1, +e.target.value || 1)), rb = $('#rtbtn');
+  rtScale = f / (data.timebase?.slowmo_factor || f); rtCum = null;    // scales the whole speed curve
   rb.dataset.speed = f.toFixed(3); rb.click();
   try { const r = await fetch(`/api/timebase/${encodeURIComponent($('#clip').value)}`, { method: 'POST',
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ factor: f }) });
         rb.title = r.ok ? `saved: x${f.toFixed(1)} is used by the next analysis of this clip` : 'not saved (open the viewer from the app)'; }
   catch { rb.title = 'not saved (open the viewer from the app)'; }
 };
-document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); $('#lab_vid').playbackRate = speed; b.blur(); seek(t); });
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { rtMode = b.id === 'rtbtn'; speed = rtMode ? curveAt(t) : +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); $('#lab_vid').playbackRate = speed; b.blur(); seek(t); });
 $('#trailparts').innerHTML = Object.entries(TPARTS).map(([k, v]) => `<label><input type="checkbox" data-part="${k}" ${D.trails[k] ? 'checked' : ''}> ${v[0]}</label>`).join('');
 document.querySelectorAll('[data-part]').forEach(el => el.onchange = () => { D.trails[el.dataset.part] = el.checked; saveD(); legend(); seek(t); });
 $('#d_tlen').value = D.tlen; $('#d_tlen').onchange = e => { D.tlen = Math.max(.2, +e.target.value || .7); saveD(); seek(t); };
@@ -861,6 +874,7 @@ const clock = new THREE.Clock(); let fpsN = 0, fpsT = 0, fps = 0;
 function loop(){
   requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1);
   fpsN++; fpsT += dt; if (fpsT > .5){ fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
+  if (rtMode && data){ const sp = curveAt(t); if (Math.abs(sp - speed) > 0.02 * speed){ speed = sp; $('#lab_vid').playbackRate = Math.min(16, speed); } }
   if (playing && data && !videoMaster()){ let nt = t + dt * speed; if (nt > duration) nt = tStart; seek(nt); }   // continuous time → interpolated pose every display frame
   controls.update(); renderer.render(scene, camera);
 }

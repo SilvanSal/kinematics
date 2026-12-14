@@ -136,7 +136,16 @@ def main():
     from . import timebase as TB
     tbase = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base,
                         user_factor=args.slowmo_factor or TB.override_for(vp.stem))
-    fps_phys = fps * tbase["factor"]                    # frames per REAL second: every physical value uses this
+    # speed can change within an edited clip (replay slowing towards a knockdown): factor per video frame
+    tb_curve = TB.curve(tracks, list(roles), fps, vi["n_frames"], tbase)
+    tb_real = TB.real_times(tb_curve, fps)               # real time of each video frame
+    if tbase["slow_motion"]:
+        tbase["factor"] = float(np.median(tb_curve))
+        tbase["curve_every"] = max(1, int(fps / 10))
+        tbase["curve"] = [round(float(x), 3) for x in tb_curve[::tbase["curve_every"]]]
+        print(f"      speed curve: x{tb_curve.min():.1f} .. x{tb_curve.max():.1f} over the clip; "
+              f"{vi['n_frames'] / fps:.1f} s of video = {tb_real[-1]:.1f} s of the fight")
+    fps_phys = fps * tbase["factor"]                    # frames per REAL second (median): smoothing, IK, AI check
     args.time_base = "slowmo" if tbase["slow_motion"] else ("realtime" if args.time_base in ("auto", "realtime") else args.time_base)
     ev_ = tbase["evidence"]
     print(f"      time base: {'SLOW MOTION x%.1f' % tbase['factor'] if tbase['slow_motion'] else 'real time'} ({tbase['method']}; "
@@ -340,11 +349,18 @@ def main():
             CC.report("leg IK (last step)", sk, list(roles), cam_, tracks, fps)
         if cam_:
             CC.report("volume separation", sk, list(roles), cam_, tracks, fps)
+    # ---- every measurement below runs on motion resampled to REAL time along the speed curve (slow motion):
+    # fps_a samples per real second; 'frames' stay video frame numbers, so results point at the right video moment
+    if tbase["slow_motion"]:
+        skA = {t_: TB.warp(sk[t_], tb_real, fps) for t_ in roles}
+        fps_a = fps
+    else:
+        skA, fps_a = sk, fps_phys
     # knockdowns: any body part other than the feet on the canvas (or going down out of sight)
     if args.backend == "sam3d":
         from . import knockdown as KD, pose3d_sam as _psn
         for tid, role in roles.items():
-            sk[tid]["knockdowns"] = KD.detect(sk[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps_phys, sk[tid]["frames"])
+            sk[tid]["knockdowns"] = KD.detect(skA[tid]["kp3d"][:, :70], _psn.KP_NAMES, fps_a, skA[tid]["frames"])
             for e_ in sk[tid]["knockdowns"]:                 # times shown on the video's clock
                 e_["t_start"] = round(e_["frame_start"] / fps, 2)
             for e_ in sk[tid]["knockdowns"]:
@@ -356,9 +372,11 @@ def main():
             IMP.PUNCH_SPEED = IMP.PUNCH_SPEED_2D = 0.0
         (ta, ra), (tb, rb) = list(roles.items())
         for x_, y_, r_ in ((ta, tb, ra), (tb, ta, rb)):
-            sk[x_]["hits"] = IMP.detect(sk[x_]["kp3d"][:, :70], sk[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps_phys,
-                                        sk[x_]["frames"], sk[y_]["frames"],
-                                        kp2dA=sk[x_].get("kp2d"), kp2dB=sk[y_].get("kp2d"))
+            sk[x_]["hits"] = IMP.detect(skA[x_]["kp3d"][:, :70], skA[y_]["kp3d"][:, :70], _psh.KP_NAMES, fps_a,
+                                        skA[x_]["frames"], skA[y_]["frames"],
+                                        kp2dA=skA[x_].get("kp2d"), kp2dB=skA[y_].get("kp2d"))
+            for h_ in sk[x_]["hits"]:                         # times on the video's clock
+                h_["t"] = round(h_["frame"] / fps, 2)
             for h_ in sk[x_]["hits"]:
                 if h_["outcome"] == "landed":
                     print(f"      HIT {r_} {h_['t']:.2f} s: {'left' if h_['hand'] == 'l' else 'right'} glove -> {h_['target']}"
@@ -457,14 +475,14 @@ def main():
 
     events_by_tid, combos_by_tid, meta = {}, {}, {}
     for tid in roles:
-        evs, m = E.detect_punches(sk[tid], fps_phys, stance_override=args.stance if roles[tid] == "athlete" else None,
+        evs, m = E.detect_punches(skA[tid], fps_a, stance_override=args.stance if roles[tid] == "athlete" else None,
                                   realtime=args.time_base in ("realtime", "slowmo"))
         from . import body_params, footwork as FW
-        evs = body_params.augment(evs, sk[tid], fps_phys)
+        evs = body_params.augment(evs, skA[tid], fps_a)
         evs = QA.flag_events(evs, qa_reports[tid])
-        sk_fw = dict(sk[tid], J=sk[tid].get("J", pose3d.J),
-                     xyz=sk[tid]["xyz"] + sk[tid].get("root", np.zeros((len(sk[tid]["xyz"]), 3)))[:, None, :])
-        fw = FW.analyse(sk_fw, fps_phys, m.get("forward", [0, 0, 1]))
+        sk_fw = dict(skA[tid], J=sk[tid].get("J", pose3d.J),
+                     xyz=skA[tid]["xyz"] + skA[tid].get("root", np.zeros((len(skA[tid]["xyz"]), 3)))[:, None, :])
+        fw = FW.analyse(sk_fw, fps_a, m.get("forward", [0, 0, 1]))
         m["footwork"] = fw
         print(f"      footwork: {fw['summary']}")
         events_by_tid[tid], meta[tid] = evs, m
@@ -487,7 +505,7 @@ def main():
     for tid, role in roles.items():
         if role != "athlete":
             continue
-        analytics[tid] = AN.analyse(sk[tid], fps_phys, events_by_tid[tid], combos_by_tid[tid], meta[tid].get("footwork"),
+        analytics[tid] = AN.analyse(skA[tid], fps_a, events_by_tid[tid], combos_by_tid[tid], meta[tid].get("footwork"),
                                     qa_reports.get(tid), cam_motion, args.time_base, calibrated=tid in calib)
         (out / "analytics.json").write_text(json.dumps(analytics[tid], indent=1, default=float), encoding="utf-8")
         w_ = [w["title"] for w in analytics[tid]["weaknesses"] if w.get("status") == "found"]
@@ -578,7 +596,8 @@ def main():
              calib=calib, cam_motion=cam_motion, qa=qa_reports, analytics=analytics,
              title=VD.clip_title(vp.stem, args.fighter, args.opponent_fighter),
              names={"athlete": args.fighter, "opponent": args.opponent_fighter},
-             timebase={"slowmo_factor": tbase["factor"], "slow_motion": tbase["slow_motion"], "method": tbase["method"]})
+             timebase={"slowmo_factor": tbase["factor"], "slow_motion": tbase["slow_motion"], "method": tbase["method"],
+                       "curve": tbase.get("curve"), "curve_every": tbase.get("curve_every")})
     print(f"[6/6] stored clip #{clip_id}; outputs in {out}; viewer data viewer/data/{vp.stem}.json "
           f"({time.time() - t0:.0f}s)")
 
