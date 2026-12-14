@@ -107,7 +107,7 @@
   <div id="bar">
     <div class="row">
       <button id="play" class="primary">▶ Play</button>
-      <div class="seg"><button data-speed="1" id="rtbtn" title="slow-motion clip: play at the real speed of the fight" style="display:none">real time</button><button data-speed="4">4×</button><button data-speed="2">2×</button><button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button></div>
+      <div class="seg"><button data-speed="1" id="rtbtn" title="slow-motion clip: play at the real speed of the fight" style="display:none">real time</button><input id="rtf" type="number" min="1" max="20" step="0.1" title="how much slower the video is than the fight - adjust until 'real time' looks right; saved for this clip and used by the next analysis" style="display:none;width:58px;background:var(--card);color:var(--text);border:1px solid var(--line2);border-radius:6px;padding:2px 4px;font:inherit"><button data-speed="4">4×</button><button data-speed="2">2×</button><button data-speed="1" class="on">1×</button><button data-speed="0.5">½×</button><button data-speed="0.25">¼×</button><button data-speed="0.1">0.1×</button></div>
       <div class="seg"><button id="prev" title="previous frame (←)">◀</button><button id="next" title="next frame (→)">▶</button></div>
       <span class="muted" style="margin-left:6px">💥 hit · KD knockdown · numbers = punches · letters = footwork</span>
     </div>
@@ -762,7 +762,7 @@ async function loadClip(name){
   const rs = data.ring_scale || 1; envGroup.scale.set(rs, 1, rs);       // ring size estimated from the fighters' heights
   { const sm_ = data.timebase?.slow_motion ? data.timebase.slowmo_factor : 0, rb = $('#rtbtn');   // slow motion: real-speed button
     rb.style.display = sm_ ? '' : 'none'; rb.dataset.speed = sm_ ? sm_.toFixed(3) : '1';
-    rb.textContent = sm_ ? `real time ×${sm_.toFixed(1)}` : 'real time'; }
+    rb.textContent = 'real time ×'; const f_ = $('#rtf'); f_.style.display = sm_ ? '' : 'none'; f_.value = sm_ ? sm_.toFixed(1) : ''; }
   envGroup.traverse(o => { if (/rope|post|corner/.test(o.name || '')) o.visible = !data.ring_pseudo; });   // ring not seen: no ropes
   if (!data.names?.athlete && / vs\. /.test(data.title || '')){           // older data: names from the title
     const [a, o] = data.title.replace(/\s*\(.*\)$/, '').split(' vs. '); data.names = { athlete: a, opponent: o };
@@ -837,6 +837,14 @@ function setCam(mode){
 $('#slider').oninput = e => { if (videoMaster()) goFrame(Math.round(+e.target.value * data.fps)); else { showPlaying(false); seek(+e.target.value); } };
 $('#play').onclick = () => { setPlay(!playing); $('#play').blur(); };
 $('#prev').onclick = () => { goFrame(curFrame() - 1); $('#prev').blur(); }; $('#next').onclick = () => { goFrame(curFrame() + 1); $('#next').blur(); };
+$('#rtf').onchange = async e => {          // user's slow-motion factor: play with it now, save it for the next analysis
+  const f = Math.min(20, Math.max(1, +e.target.value || 1)), rb = $('#rtbtn');
+  rb.dataset.speed = f.toFixed(3); rb.click();
+  try { const r = await fetch(`/api/timebase/${encodeURIComponent($('#clip').value)}`, { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ factor: f }) });
+        rb.title = r.ok ? `saved: x${f.toFixed(1)} is used by the next analysis of this clip` : 'not saved (open the viewer from the app)'; }
+  catch { rb.title = 'not saved (open the viewer from the app)'; }
+};
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b)); $('#lab_vid').playbackRate = speed; b.blur(); seek(t); });
 $('#trailparts').innerHTML = Object.entries(TPARTS).map(([k, v]) => `<label><input type="checkbox" data-part="${k}" ${D.trails[k] ? 'checked' : ''}> ${v[0]}</label>`).join('');
 document.querySelectorAll('[data-part]').forEach(el => el.onchange = () => { D.trails[el.dataset.part] = el.checked; saveD(); legend(); seek(t); });

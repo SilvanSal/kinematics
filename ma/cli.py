@@ -52,6 +52,8 @@ def main():
     ap.add_argument("--athlete-name", default=None)
     ap.add_argument("--time-base", default="auto", choices=["auto", "realtime", "slowmo", "unknown"],
                     help="auto: slow motion is detected from the speed of the fastest movements (ma/timebase.py)")
+    ap.add_argument("--slowmo-factor", type=float, default=None,
+                    help="slow-motion factor set by the user (else data/timebase_overrides.json, else measured)")
     ap.add_argument("--title", default=None, help="video title (a 'slow motion' title is extra evidence)")
     ap.add_argument("--stance", default=None, choices=["orthodox", "southpaw"], help="override auto stance")
     ap.add_argument("--backend", default="mediapipe", choices=["mediapipe", "sam3d"], help="3D model")
@@ -132,7 +134,8 @@ def main():
             stitched[tid_] = m_
     # ---- time base: real time or slow motion (and by how much), from the fastest wrist movements in the image
     from . import timebase as TB
-    tbase = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base)
+    tbase = TB.estimate(tracks, list(roles), fps, args.title, user_choice=args.time_base,
+                        user_factor=args.slowmo_factor or TB.override_for(vp.stem))
     fps_phys = fps * tbase["factor"]                    # frames per REAL second: every physical value uses this
     args.time_base = "slowmo" if tbase["slow_motion"] else ("realtime" if args.time_base in ("auto", "realtime") else args.time_base)
     ev_ = tbase["evidence"]

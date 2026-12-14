@@ -9,6 +9,9 @@ durations, timing rules) use the real-time frame rate fps x factor; the video an
 """
 import re
 
+import json
+from pathlib import Path
+
 import numpy as np
 
 REF_P95 = 7.0            # body heights per second, wrist, top 5 %, real-time fight footage
@@ -31,12 +34,35 @@ def wrist_p95(tracks, tids, fps, min_conf=0.5):
     return (float(np.percentile(sp, 95)), int(len(sp))) if len(sp) >= 30 else (None, int(len(sp)))
 
 
-def estimate(tracks, tids, fps, title=None, user_choice="auto"):
-    """-> dict(factor, slow_motion, method, evidence). user_choice: 'realtime' | 'slowmo' | 'auto' | 'unknown'."""
+OVERRIDES = Path(__file__).resolve().parent.parent / "data" / "timebase_overrides.json"
+
+
+def override_for(clip):
+    """Slow-motion factor the user set for this clip (viewer: 'real time x' field), or None."""
+    try:
+        return float(json.loads(OVERRIDES.read_text(encoding="utf-8"))[clip])
+    except (OSError, KeyError, ValueError, TypeError):
+        return None
+
+
+def set_override(clip, factor):
+    d = {}
+    if OVERRIDES.exists():
+        d = json.loads(OVERRIDES.read_text(encoding="utf-8"))
+    d[clip] = round(float(factor), 3)
+    OVERRIDES.write_text(json.dumps(d, indent=1), encoding="utf-8")
+
+
+def estimate(tracks, tids, fps, title=None, user_choice="auto", user_factor=None):
+    """-> dict(factor, slow_motion, method, evidence). user_choice: 'realtime' | 'slowmo' | 'auto' | 'unknown'.
+    user_factor: slow-motion factor the user set (wins over everything)."""
     p95, n = wrist_p95(tracks, tids, fps)
     titled = bool(title and SLOW_WORDS.search(title))
     speed_factor = (REF_P95 / p95) if p95 else None
     ev = dict(wrist_p95_bh_per_s=p95, samples=n, reference=REF_P95, title_says_slow=titled)
+    if user_factor:
+        f = float(np.clip(user_factor, 1.0, 20.0))
+        return dict(factor=f, slow_motion=f > 1.0, method=f"user: x{f:.2f}", evidence=ev)
     if user_choice == "realtime":
         return dict(factor=1.0, slow_motion=False, method="user: real time", evidence=ev)
     if speed_factor and (speed_factor >= 1.8 or (titled and speed_factor >= 1.3)):

@@ -150,6 +150,9 @@ GPU: analyses capped at 90 % of graphics memory (`_limit_gpu`), PYTORCH_CUDA_ALL
   pelvis/upper body stay on the video, bone lengths kept) incl. re-solving the 3D body's leg rotations.
 - Smoothing now in REAL time (`fps_phys`) and also on the 3D body's joint rotations (`viewer_data.smooth_pose_params`):
   head/neck jitter 10x lower. Viewer: 'real time xF' (slow motion), 2x, 4x buttons; Labels play keeps the speed.
+- Slow-motion factor by hand: user says Ali-Frazier is clearly faster than the measured x2.3 (wrist-speed estimate
+  too low for this clip). Viewer field 'real time x[..]' -> POST /api/timebase/<clip> -> data/timebase_overrides.json;
+  `cli --slowmo-factor` or the override wins over the measurement in the next analysis.
 - **AI check (optional, DeepSeek)** `ma/llm.py`, `docs/LLM_CHECK.md`: FIND (boxes for a fighter the tracker lost,
   before SAM) and REVIEW (after 3D: feet down, skeleton ok, punches/knockdowns). Pictures chosen by need: event
   strips BEFORE|MOMENT|AFTER (+-0.08 s real time) + checks where the 3D may be wrong, budget 40. Key stays local

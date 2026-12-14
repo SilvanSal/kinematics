@@ -313,6 +313,20 @@ def llm_config():
             "models": [{"id": k, **v} for k, v in LLM.MODELS.items()]}
 
 
+class TimebaseIn(BaseModel):
+    factor: float
+
+
+@app.post("/api/timebase/{clip}")
+def set_timebase(clip: str, c: TimebaseIn):
+    """Slow-motion factor chosen by the user in the viewer; used by the next analysis of this clip."""
+    from . import timebase as TB
+    if not re.fullmatch(r"[\w.\-]+", clip) or not (1.0 <= c.factor <= 20.0):
+        raise HTTPException(400, "bad clip or factor (1-20)")
+    TB.set_override(clip, c.factor)
+    return {"clip": clip, "factor": round(c.factor, 3)}
+
+
 @app.post("/api/llm")
 def set_llm_config(c: LlmConfig):
     from . import llm as LLM
