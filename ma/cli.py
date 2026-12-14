@@ -197,8 +197,12 @@ def main():
                                           feet=RING.lowest_feet(sk, list(roles)),
                                           inside=RING.foot_rays(sk, list(roles), cam_) if RING_KEEPS_FIGHTERS_INSIDE else None) if cam_ else None
                 if ring_info and not (len(ring_info.get("edges", {})) >= 2 and max(ring_info.get("edge_err_cm", {"x": 99}).values()) < 20):
-                    print("      ring: canvas not clearly recognised -> not used (one-person path as before)")
+                    print("      ring: canvas not clearly recognised -> not used")
                     ring_info = None
+                if cam_ and not ring_info and len(roles) == 2:
+                    # no ring visible: the fighters' own floor as the frame, so the same chain runs (no ropes)
+                    ring_info = RING.pseudo_ring(cam_, sk, list(roles))
+                    print("      ring: using the floor under the fighters as the frame (no canvas edges visible)")
                 if ring_info:
                     from . import chaincheck as CC
                     CC.report("ring placement", sk, list(roles), cam_, tracks, fps)

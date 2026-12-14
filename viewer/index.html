@@ -237,7 +237,7 @@ async function loadEnvironment(sport){
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
       envGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }))); continue; }
     if (!m) continue; if (p.pos) m.position.set(...p.pos);
-    m.castShadow = p.name==='corner_pad' || p.type!=='box'; m.receiveShadow = true; envGroup.add(m);
+    m.name = p.name || ''; m.castShadow = p.name==='corner_pad' || p.type!=='box'; m.receiveShadow = true; envGroup.add(m);
   }
   $('#envname').textContent = spec.name;
 }
@@ -742,6 +742,7 @@ async function loadClip(name){
   for (const p of people) scene.remove(p.root);
   people = data.people.map(p => new Person(p, data.fps, data.kp_names));
   const rs = data.ring_scale || 1; envGroup.scale.set(rs, 1, rs);       // ring size estimated from the fighters' heights
+  envGroup.traverse(o => { if (/rope|post|corner/.test(o.name || '')) o.visible = !data.ring_pseudo; });   // ring not seen: no ropes
   if (!data.names?.athlete && / vs\. /.test(data.title || '')){           // older data: names from the title
     const [a, o] = data.title.replace(/\s*\(.*\)$/, '').split(' vs. '); data.names = { athlete: a, opponent: o };
   }

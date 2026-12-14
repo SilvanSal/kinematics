@@ -309,7 +309,8 @@ def build(vp, fps, roles, sk, events_by_tid, combos_by_tid, meta, backend, kp_na
         p.pop("_ring", None)
         p.pop("_gv", None)
     ring_scale = next((float(sk[t_].get("ring_scale", 1.0)) for t_ in roles if sk[t_].get("in_ring")), 1.0)
-    data = {"title": title or vp.stem, "names": names or {}, "ring_scale": ring_scale, "version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
+    ring_pseudo = any(sk[t_].get("ring_pseudo") for t_ in roles)
+    data = {"title": title or vp.stem, "names": names or {}, "ring_scale": ring_scale, "ring_pseudo": ring_pseudo, "version": 2, "fps": fps, "scene_offset": [-cx, 0, -cz], "backend": backend, "kp_names": kp_names, "people": people,
             "rig": RIG_MAP if glbs else None, "camera_motion": cam_motion}
     if glbs:
         lm = ROOT / "models" / "mhr" / "landmarks_lod3.json"

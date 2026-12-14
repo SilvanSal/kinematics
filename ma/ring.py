@@ -377,6 +377,7 @@ def place(sk, tids, cam, ring, fps, log=True, feet_on_canvas=True, ropes=True, s
         s = sk[t]
         n = len(s["frames"])
         s["ring_scale"] = ring.get("world_scale", 1.0)
+        s["ring_pseudo"] = bool(ring.get("pseudo"))
         fix = lambda X: X * np.array([1.0, 1.0, k])           # same pixel ray under the solved lens
         P = fix(s["kp3d_cam"])
         Fy = ((P[:, soles] * camcomp.TO_UP) @ M.T)[..., 1]     # height of each sole point relative to the camera
@@ -600,3 +601,14 @@ def foot_lock(s, fps, log=True, name="", use_image_contacts=False):
     if log:
         print(f"      foot lock ({name}): foot planted in {locked.mean():.0%} of frames, body moved horizontally "
               f"median {np.median(np.linalg.norm(corr, axis=1)) * 100:.0f} cm, max {np.linalg.norm(corr, axis=1).max() * 100:.0f} cm")
+
+
+def pseudo_ring(cam, sk, tids):
+    """No canvas visible (e.g. old film, camera at canvas height): use the floor estimated from the fighters' feet
+    as the ring frame, centred under the fighters, so the same chain (size factor, feet on the floor, smoothing,
+    no-overlap fit) runs. No ropes / ring size are known."""
+    from .pose3d_sam import K
+    pel = np.concatenate([sk[t]["kp3d"][:, [K["l_hip"], K["r_hip"]]].mean(1) for t in tids])
+    cx, cz = float(np.median(pel[:, 0])), float(np.median(pel[:, 2]))
+    return dict(yaw=0.0, tilt=[0.0, 0.0], center=[cx, cz], cam_height=float(-cam["floor_y"]), focal_scale=1.0,
+                half=3.65, pseudo=True, edges={}, edge_err_cm={})
