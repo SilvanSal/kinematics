@@ -176,6 +176,7 @@ def main():
         cache3d.write_bytes(pickle.dumps(sk))
     print(f"[4/6] 3D skeletons for {list(roles.values())}")
     cam_ = None                                  # camera model (moving cameras), set by camera compensation
+    ring_info = None
     for tid in roles:                                     # contacts aligned to the skeleton frames
         sk[tid]["contacts"] = np.array([contacts[tid].get(int(f), (False, False)) for f in sk[tid]["frames"]])
     if args.backend == "sam3d":
@@ -275,6 +276,12 @@ def main():
         from . import chaincheck as CC
         if cam_:
             CC.report("quality gate", sk, list(roles), cam_, tracks, fps)
+        # the quality gate's repairs can bring a few overlaps back: one more short no-overlap pass (only there)
+        if cam_ is not None and LOCAL_NO_OVERLAP and all(sk[t_].get("in_ring") and "fit" in sk[t_] for t_ in roles) \
+                and ring_info:
+            from . import jointfit as JF2
+            JF2.fit_local(sk, list(roles), cam_, ring_info, _ps.load(), tracks, fps, w=JOINT_FIT_W)
+            CC.report("final no-overlap pass", sk, list(roles), cam_, tracks, fps)
         if WHOLE_BODY_SEPARATION:                  # replaced by limb-level separation (in progress)
             _RG.separate(sk, list(roles), fps)
         if cam_:
