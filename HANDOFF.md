@@ -4,8 +4,10 @@
 
 ## 00. CURRENT STATE + NEXT (2026-12-14 late evening) - start here
 Full step-back review with before/after tables: **docs/REVIEW_2026-12-14.md**.
-**Proposed new direction (2026-12-24, waiting for the user's OK): docs/PLAN_ASTRA.md** - GPT-6.3 Astra reads the exchanges, our
-geometry measures, a local model learns from both. Step 1 = a duel on one labelled round, max. $20.
+**New direction (2026-12-24, design, waiting for the user's OK per step): docs/PLAN_ASTRA.md** - whole fights in about 1 h:
+cheap 2D + ring geometry on everything, a vision model reads contact sheets of the exchanges, SAM only on punch frames.
+**The present ring fit is wrong** (camera 5 m instead of about 40 m away, see section 3 there): do not trust ring positions.
+No paid AI model may be called for this without the user's explicit yes.
 **Rule from now on:** a change stays only if `python -m ma.bench` is better on at least one clip and not worse on
 any - judged against GROUND TRUTH first (user labels), stand-in numbers (px off the video, % feet in the air,
 overlaps) second. We went in circles for two days because every fix was judged on stand-ins that pull against

@@ -1,101 +1,105 @@
-# Plan: Astra as the eyes, our geometry as the ruler (2026-12-24)
+# Plan: many whole fights, about 1 h of computing and a few dollars each (24 Dec 2026)
 
-Status: PROPOSAL, nothing built yet. Goal: analyse many complete fights of great fighters, precisely enough that
-the statistics mean something, at a few dollars per fight.
+Status: DESIGN, nothing built yet, no paid model called. Replaces this morning's version. Based on four research reports;
+the main claims were re-checked. **[M]** measured, **[S]** sourced, **[E]** estimate.
 
-## 1. The idea in one paragraph
-Astra understands *what happens* (punch, type, landed or not, who, feint, clinch, knockdown). Our pipeline measures
-*how* (distance, position, speed, posture). Neither does the other's job. Astra watches only the exchanges, not the
-whole fight; 3D runs only where it is needed; and every answer Astra gives and the user confirms trains a small local
-model that takes over the easy cases. So cost per fight falls as the library grows.
+## 1. The design
+1. **Whole fight, cheap, local.** Read the video once: cuts, both fighters, 2D pose.
+2. **In parallel: ring position** by geometry from ropes and corners (section 3).
+3. **Find the exchanges.** Distance signal OR a very cheap vision model (GPT-6 Luna) marks a moment -> it is kept.
+4. **Read the exchanges.** Astra (or the cheaper GPT-6.2 Sol) gets contact sheets, not video (section 4).
+5. **Zoomed sheet** for unclear hits. "Can't tell" is a valid answer.
+6. **Spot checks:** 5 % random quiet time goes to Astra too. The only honest way to know what step 3 misses.
+7. **SAM only on about 3 frames per selected punch.** Refine, leg IK, no-overlap, body shape: only when a moment is opened
+   in the viewer. They add almost nothing to the statistics.
+8. **Fight database**, statistics with error ranges, reports with links to the video.
 
-## 2. What a fight costs (12 rounds = 36 min)
-Assumptions: OpenAI's example of 404 tokens per 768x432 frame scaled by picture area, sound 20 tokens/s, no
-compression counted (so input is an upper bound), 150k answer tokens per fight (40k in the last row) = GUESS,
-30 % of the fight active = GUESS (in the Olympic dataset paper a distance filter removed about 70 %).
+Outside the exchanges we keep position, distance, coarse guard and rhythm. Feints are the hardest part and come later.
 
-| How Astra is used | Standard ($8/$40 per M) | Half price (batch) |
+## 2. Speed: 43 h -> about 1 h
+Where the time went on Ali-Frazier [M, log]: no-overlap fit 20 min, SAM 10, refine 9, ring search 7, leg IK 6, tracking 4.
+(Earlier note "refine 33 min" was wrong.)
+
+| Change | Effect | Result changes? |
 |---|---|---|
-| Whole fight, 30 fps | $216 | $108 |
-| Whole fight, 10 fps | $76 | $38 |
-| **Exchanges only, 10 fps, cropped to the fighters** | **$15** | **$8** |
-| Later: only unclear exchanges + 5 % spot checks | $4.60 | $2.30 |
+| Read video in order instead of jumping | 3.6 instead of 129 ms per frame on Tyson, about 800 on Ali [M] | no |
+| Body model on 468 instead of 18,439 mesh points | refine 58 -> 15 s [M] | no (0.00 mm) |
+| Long windows instead of many small ones | refine about 15x together with the above [M] | contact weights must be rescaled |
+| YOLO in batches, half precision | 38 -> 9 ms per frame [M] | 0.2 px |
+| SAM in batches, loaded once instead of up to 4 times | 304 -> 180 ms per person [M] | 0.6 mm |
 
-100 fights, first 20 in the third way and 80 in the last: about $340 (batch) to $680 (standard).
-Not known yet: whether video works in batch. The 8-hour window ($4.80/$24) lies in between.
+These alone: 43 h -> 7-9 h [E]. The rest comes from the design above.
 
-**The real bottleneck is our own computing time.** Measured on Ali-Frazier (2448 frames, two fighters, RTX 2000 laptop):
-tracking 4 min, SAM 16 min, refine 33 min, everything after 45 min = 2.4 s per frame. A 36-min fight at 30 fps would
-take **43 hours**, 13 hours for the active 30 %. This must fall by about 10x or there is no "big scale".
+**Laptop budget for a 36-min fight [E]:** one video pass 13 min, ring 5-8, SAM on about 900 punches 10-17, loading, database
+and analytics 7 = **35-45 min**, plugged in. Not run end to end yet.
+Fallbacks: rented RTX 4090 (whole fight in 3D at 15/s in 45-60 min, $0.35-0.90 [E]); InstantHMR (about 1 ms per person, same
+body format; the accurate weights are non-commercial, the commercial ones clearly weaker: 72 vs 49 mm on EMDB-1 [S]; untested in clinches).
 
-## 3. The system
-1. **Source choice.** Whole, unedited fights at real speed. That removes speed ramps, replays and most odd cameras
-   instead of repairing them. Highlight clips remain a viewer feature, not a data source.
-2. **Scout** (local, whole fight, about 2 h at 30 fps today). Cuts, who is where, 2D pose, distance. Marks every moment
-   that *could* be an exchange. Tuned to miss nothing; false alarms are fine.
-3. **Astra reads the exchanges.** Short windows, cropped, both fighters marked, with sound. It is NOT told what our
-   pipeline found, so the two stay independent. Fixed answer format with start / contact time, type, hand, target,
-   outcome, defence used, and "can't tell".
-4. **3D only where it pays.** Fast version for exchanges; the full chain (refine, ring, leg IK) only for the moments
-   shown in the viewer.
-5. **Referee step.** Astra and geometry agree -> accepted. They disagree (Astra "landed", glove 40 cm away) -> second
-   look by Astra at a higher frame rate -> still open -> user's queue, one key per case.
-6. **Student model.** Small local model trained on confirmed answers. Takes the easy cases; Astra keeps the unclear ones.
-7. **Fight database.** One row per exchange: round, time, ring position, distance, who started, the sequence of
-   actions, outcome, confidence, link to the video moment. Everything in ANALYTICS_SCHEMA.md is a query on this.
-8. **Scouting report.** A language model writes it from database numbers only; each claim links to its video moments.
+## 3. Ring position: the present fit is wrong
+- It puts the Tyson TV camera 5 m from the ring; the ropes say about 40 m. The lens limit in `ma/ring.py:261-262` (0.6-2.0x)
+  excludes the true value (5.6x). Only the canvas edge is used, and the accept test checks only that same edge.
+- Effect: fighters off by a median 0.36 m sideways and 0.7-1.0 m in depth, up to 2.7 m [M, against the new solution].
+- **New:** camera from rope corners with a free lens, one fixed place per camera, then only pan / tilt / zoom per frame (8-13 ms,
+  CPU), re-found after cuts by matching the background. Corners left out of the fit are predicted to 1.5 cm (median) [M].
+- **Accuracy [E]:** TV 5-10 cm sideways, 20-35 cm in depth. Good for centre / ropes / corner, pressure, distance with a range.
+  Not for single steps.
+- An LLM does not measure here; it names corners after a cut and flags odd views.
+- **Open:** automatic rope detection (first try made 3 of 5 frames worse; needs a small trained detector), real cuts, and
+  whether SAM gets better with the correct lens.
 
-## 4. Our known problems
-| Problem | Answer |
-|---|---|
-| Punches missed (3 of 6 found), wrong type | Astra + student |
-| Landed / blocked / missed | Astra for the picture and sound, 3D distance as the check |
-| Punches nobody proposes | Astra also watches random 5 % of the "quiet" time -> we know our miss rate |
-| Who is who after cuts and clinches | Astra once per camera shot, against reference pictures |
-| Slow motion, replays | Avoided by source choice; Astra flags replays |
-| Skeleton wrong (lying, hidden) | Astra flags it -> no measurements from there. The event still counts |
-| Feet floating / sliding | NOT solved by Astra. Statistics use ring position and distance, not foot contact, until foot labels prove it |
-| 3D accuracy | NOT solved by Astra. In a test of its predecessor (GPT-6 Astra) 3D reconstruction error was 2.3x a specialist's |
-| 43 h per fight | Fast SAM 3D Body (paper: up to 10.9x faster, GPU for that number unknown), less frames, refine only for showpieces, rented GPU |
+## 4. Pictures and answers for Astra
+- **Exchange sheet:** 4x4 cells of 256 px, 15 fps, 1.07 s, time or number printed in each cell; 1,229 tokens.
+- **Contact sheet:** 4 context cells + 8 zooms from -100 to +133 ms, using original frames; 519 tokens. Crop fixed to the background.
+- **Not 10 fps:** only 51-90 % of the arm swing stays visible in the 6 labelled punches, 83-99 % at 30 fps [M].
+- **Answer = values only, fixed order, one line per punch, always 7 values:** `A,6,L,jab,head,landed,3`
+  (fighter, cell of contact, hand, type, target, outcome, confidence 1-3). `?` = can't tell, `0` = no punch. Wrong number of
+  values -> ask again. The cell number gives the frame, so no invented times.
 
-## 5. Precision at scale
-- **Gold set:** about 5 rounds from different eras labelled fully by the user, never used for training. One round is
-  labelled twice: how often the user agrees with themselves is the ceiling for any system.
-- **Corrected numbers:** the gold set gives the error rates per punch type; fight statistics carry a range, not a bare number.
-- **CompuBox round totals** are a sanity check, not truth: for Canelo-Crawford it counted 123 landed for Canelo,
-  the AI system DeepStrike 68.
-- A statement about a fighter is only shown if it is bigger than its error range.
+| Stage (batch prices) | Tokens in | Cost |
+|---|---|---|
+| Luna scans the whole fight, 480 sheets | 0.55M | $0.08 |
+| Astra reads exchanges, 810 sheets (30 % active, guess) | 1.08M | $9.17 (Sol $2.29) |
+| Astra, 500 unclear hits (guess) | 0.31M | $4.24 |
+| Astra, spot checks | 0.10M | $0.86 |
+| **Total** | | **about $14 (with Sol $7.50)** |
+
+This assumes 300 answer tokens per sheet INCLUDING hidden thinking. At 1,000 it is $34, at 2,000 $62. Five test sheets settle it.
+Batch means waiting up to 24 h; immediate answers cost double.
+
+**Astra does not replace SAM:** one small unconfirmed test gives Astra 6.3 about 2.5x the 3D error of a specialist and weak results for
+overlapping people [S]. 3D may veto a "landed" (glove clearly far away), not confirm one. Free test first: give SAM the
+fighters' outlines, not only boxes (SAM paper: 76 -> 47 mm for people in contact); `ma/pose3d_sam.py:67` does not do this yet.
+
+## 5. Precision
+- **Fights beat rounds:** 10 fights x 4 rounds find a 7.6-point difference in connect rate, 10 x 8 rounds 7.0 [simulated, partly guessed inputs].
+- **The unit is the fight, not the punch:** pooling punches gives 43 % false differences, fights 5 % [simulated].
+- Patterns: search in half of the fights, confirm in the other half.
+- Label mostly the punches where two readers disagree: 200 of them give +-1.3 points instead of +-2.8 [simulated].
+- Landed or not is hard for everyone: a trained boxing system (BoxMind) reaches F1 0.65 on effective / ineffective [S].
+- Today's stance output looks wrong (Tyson 46 % southpaw, Ali 41 %): do not use it.
+
+**Aim for first:** reply profile (what a fighter does against each punch and what it costs him), range and ring zone where he
+wins, who starts and who ends exchanges. **Give up for now:** step statistics, punch speed on old film, long combinations, tells.
 
 ## 6. Steps, each with a stop rule
-| Step | What | Go on only if |
-|---|---|---|
-| **1. Duel** (cap $20) | One labelled round: Astra vs. our pipeline vs. the user. 5 / 10 / 15 fps, with and without crop, with and without sound. Real cost measured | Astra clearly beats our detection and the cost is near the table |
-| **2. Speed** | Fast SAM, 3D only on exchanges, time per step measured | quality on the benchmark holds and a fight runs overnight |
-| **3. One whole fight** | Everything end to end, database, spot checks | round totals plausible, miss rate known |
-| **4. One fighter, 10 fights** | First real profile; student trained | the profile says something true that is not obvious |
-| **5. Library** | 10 fighters x 10 fights, comparisons | - |
+| Step | What | Needs | Go on only if |
+|---|---|---|---|
+| 1 | Speed changes from section 2 | nothing | benchmark unchanged, time measured again |
+| 2 | New ring calculation, one full round with cuts | about 30 frames clicked by the user | 80 % of wide shots re-found, median foot error under 35 cm |
+| 3 | Reading test: Astra sheets / Sol sheets / Astra video / our rules; also Astra vs SAM on 40 frames | **user's yes, own OpenAI key, one round labelled with outcomes**; about $12, cap $20 | clearly better than our 3 of 6, cost near the table |
+| 4 | One whole fight end to end | step 3 passed | miss rate known, about 1 h of computing |
+| 5 | One fighter, 10 fights x 4 rounds | - | the profile shows something true and not obvious |
 
-Work that stops meanwhile: hand tuning of punch detection, and more geometry fixes for single clips.
+Paused: hand-tuned punch detection, foot fixes for single clips.
 
 ## 7. Risks
-- **Astra 6.3 is untested on boxing.** No independent numbers found for fast, short actions. Step 1 exists for this.
-- **Student model and OpenAI's terms:** a classifier trained on their output is allowed if it is not distributed or
-  sold. If the app is ever sold: train on the user's own labels, or clear it first.
-- **Footage rights:** OpenAI's terms make us responsible for having the rights to what we send. To settle before anything public.
-- **Competition:** Jabbr's DeepStrike already counts punches for broadcasters. Counting is not our edge; patterns across
-  many fights of great fighters is.
-- **Lock-in:** the model sits behind one interface (like `ma/llm.py`), so it can be exchanged.
-- **Public data:** BoxingVI (6,915 punches, our same six types, licence not stated, footage type unclear) can give an
-  early test of punch types; the Olympic set is non-commercial and has punch / no punch only.
+- No model has been shown to judge boxing hits well. Step 3 is there for that.
+- A model trained on OpenAI's answers may be used privately, but not distributed or sold without clearing it.
+- Rights to the fight footage must be settled before anything goes public.
+- Jabbr's DeepStrike already sells punch counts; our edge is patterns across many fights.
+- `apply_review` in `ma/llm.py` moves bodies after leg IK and after the benchmark numbers: remove or move earlier.
 
-## 8. Technical notes
-- `video_read` in the Responses API; only gpt-6.3-astra. Client mode: our app serves the frames, so the file stays here,
-  with time range, `frames.fps`, `frames.crop`, `frames.size` and sound. Keep requests under 272k input tokens (price doubles).
-- Key like the DeepSeek one: git-ignored file, entered by the user, spending limit set in the OpenAI account.
-- Known flaw to fix on the way: `apply_review` in `ma/llm.py` shifts bodies after leg IK, no-overlap and the benchmark numbers.
-
-Sources: [video guide](https://developers.openai.com/api/docs/guides/tools-video-understanding),
-[prices](https://openai.com/index/introducing-gpt-6-3-astra/), [batch prices](https://journal.qualiteg.com/gpt-6-3-astra-guide/),
-[GPT-6 Astra vision test](https://arxiv.org/html/2609.35718v1), [Fast SAM 3D Body](https://github.com/yangtiming/Fast-SAM-3D-Body),
-[OpenAI terms](https://openai.com/policies/services-agreement/), [Olympic dataset](https://www.mdpi.com/1099-4300/26/8/617),
-[BoxingVI](https://github.com/Bikudebug/BoxingVI), [DeepStrike vs CompuBox](https://www.jabbr.ai/news/canelo-crawford-scorecard-controversy-september-13th-2025)
+Sources: [image tokens](https://developers.openai.com/api/docs/guides/images-vision), [video guide](https://developers.openai.com/api/docs/guides/tools-video-understanding),
+[Astra pose test](https://github.com/omgxu/gpt63-astra-pose-benchmark), [SAM 3D Body](https://arxiv.org/html/2602.15989v1), [BoxMind](https://arxiv.org/html/2601.11492),
+[InstantHMR](https://github.com/Naturalpad-studio/InstantHMR), [Fast SAM 3D Body](https://arxiv.org/html/2603.15603), [PTZ-SLAM](https://arxiv.org/abs/1907.08816),
+[OpenAI terms](https://openai.com/policies/services-agreement/), [punch statistics](https://dialnet.unirioja.es/descarga/articulo/9076885.pdf). Prototypes: `research/scale/`.
