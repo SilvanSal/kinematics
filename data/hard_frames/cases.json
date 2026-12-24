@@ -1,10 +1,38 @@
 {
- "note": "Frames where a person confirmed what really happens. The new fit must get these right; never tune only on them.",
+ "note": "Frames where a person confirmed what really happens. TEST ONLY: never an input of the fit, never tuned on. Hand feedback does not scale to many fights, so the system has to find and solve such moments by itself.",
  "cases": [
-  {"clip": "yt_0vnOfawuQF4_5-13", "frames": [399, 404], "peak": 402, "role": "athlete",
-   "truth": "Tyson's right arm is extended and his right glove hits the opponent's head (user, 24 Dec 2026)",
+  {
+   "clip": "yt_0vnOfawuQF4_5-13",
+   "frames": [
+    399,
+    404
+   ],
+   "peak": 402,
+   "role": "athlete",
+   "truth": "f399: Tyson's right glove is at the height of the opponent's head, shortly before the impact. f400-404: right arm extended, glove hits the head, peak f402 (user, 24 Dec 2026)",
    "yolo": "wrong with confidence 0.92-0.93: right wrist placed on the LEFT wristband, elbow on the opponent's glove",
    "sam_raw": "arm goes toward the opponent but bent, wrist too low",
-   "old_pipeline": "wrong", "joint_fit_prototype": "wrong"}
+   "old_pipeline": "wrong",
+   "joint_fit_prototype": "wrong: f399 glove at (1181,406), 170 px too low, on the opponent's white wristband",
+   "right_glove_px": {
+    "_": "glove centre read by eye from enlarged pictures, about +-25 px",
+    "399": [
+     1153,
+     236
+    ],
+    "400": [
+     1160,
+     255
+    ],
+    "402": [
+     1155,
+     270
+    ],
+    "403": [
+     1200,
+     310
+    ]
+   }
+  }
  ]
 }
