@@ -1,0 +1,92 @@
+{
+ "_comment": "Named rope corners, clicked by eye. Corner = where the axes of the two ropes meet. FL far left, FR far right, NL near left, NR near right as seen by the camera; 0 = top rope ... 3 = lowest.",
+ "shot": [30, 2447],
+ "half": 2.82,
+ "scale_sd": 0.015,
+ "_half": "Madison Square Garden ring 1925-2007: 18 ft 6 in between the ropes (ESPN and News-Times, 2007).",
+ "graphics": [
+  {
+   "from": 0,
+   "to": 9999,
+   "box": [1690, 0, 1920, 150]
+  },
+  {
+   "from": 0,
+   "to": 9999,
+   "box": [0, 1000, 580, 1080]
+  }
+ ],
+ "anchors": {
+  "1200": {
+   "FL0": [833, 202],
+   "FL1": [845, 388],
+   "FL2": [830, 562],
+   "FL3": [830, 742],
+   "NL0": [187, 311],
+   "NL1": [190, 556],
+   "NL2": [180, 793],
+   "NL3": [175, 1010]
+  },
+  "1000": {
+   "FL0": [255, 283],
+   "FL1": [252, 468],
+   "FL2": [235, 655]
+  },
+  "1350": {
+   "FL1": [915, 181],
+   "NL0": [172, 93],
+   "NL1": [212, 365],
+   "NL2": [205, 631]
+  },
+  "1700": {
+   "FL3": [930, 283]
+  },
+  "2346": {
+   "NL0": [80, 491],
+   "NL1": [105, 826]
+  }
+ },
+ "rope_colours": {
+  "F": ["#593f3b #260f0b", "#593f3b #260f0b", "#593f3b #260f0b", "#593f3b #260f0b"],
+  "R": ["#ba8d87 #431b17", "#ba8d87 #431b17", "#ba8d87 #431b17", "#ba8d87 #431b17"],
+  "L": ["#ba8d87 #431b17", "#ba8d87 #431b17", "#ba8d87 #431b17", "#ba8d87 #431b17"],
+  "N": ["#652f2b #1e0705", "#652f2b #1e0705", "#652f2b #1e0705", "#37221f #1a0f0f"]
+ },
+ "rope_radius": 0.015,
+ "canvas": {
+  "heads": {
+   "2256": [1000, 19, 1.92],
+   "2367": [1026, 78, 1.92],
+   "1167": [960, 8, 1.82]
+  }
+ },
+ "_check": "Points on rope axes clicked by eye (at 4x magnification) in OTHER frames. Never used in the solve, only to measure its error.",
+ "check": {
+  "700": {
+   "F0": [[150, 250.5], [300, 252]],
+   "N0": [[300, 375]],
+   "F1": [[300, 448]],
+   "N2": [[300, 898]]
+  },
+  "900": {
+   "F0": [[250, 275.5], [400, 278]],
+   "N0": [[250, 393]],
+   "F1": [[350, 466.5], [450, 469]],
+   "L1": [[40, 488]]
+  },
+  "1550": {
+   "L2": [[500, 112.5], [650, 61]],
+   "N2": [[300, 322], [700, 334]],
+   "L3": [[400, 521], [700, 395]],
+   "N3": [[300, 737]]
+  },
+  "2100": {
+   "L0": [[300, 206.5], [600, 158]],
+   "L1": [[300, 558], [500, 505]],
+   "N0": [[300, 264], [600, 263]],
+   "N1": [[300, 638], [600, 646]],
+   "L2": [[700, 730]]
+  }
+ },
+ "_canvas": "heads: top of the head of an upright man and his height with shoes and hair (Ali 1.91 m, Frazier 1.82 m). The white far edge (e.g. frame 400, y 963; 1200, y 883; 1700, y 577) is NOT used: with a normal apron it would put the canvas about 19 cm higher (18.5 ft ring; 14 cm even with a 1.2 m apron), which contradicts the rope rule and both men's heights - probably a press table behind the canvas."
+}
