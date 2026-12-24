@@ -8,6 +8,11 @@ Full step-back review with before/after tables: **docs/REVIEW_2026-12-14.md**.
 cheap 2D + ring geometry on everything, a vision model reads contact sheets of the exchanges, SAM only on punch frames.
 **The present ring fit is wrong** (camera 5 m instead of about 40 m away, see section 3 there): do not trust ring positions.
 No paid AI model may be called for this without the user's explicit yes.
+**New core (user, 24 Dec): no patches to the old pipeline, build `core/` from scratch; quality on 10-20 s snippets first, then cheaper
+and faster, whole fights last; limit $15 per fight for now.** Parts: camera from the ropes, one joint fit per shot (prototype
+`research/scale/precision/fit.py`), fast solver.
+**Do not trust "px off YOLO" as quality:** in Tyson f399-404 YOLO puts the right wrist on the left wristband with 0.93 confidence while the
+right glove hits the head. Confirmed hard cases: `data/hard_frames/cases.json`.
 **Rule from now on:** a change stays only if `python -m ma.bench` is better on at least one clip and not worse on
 any - judged against GROUND TRUTH first (user labels), stand-in numbers (px off the video, % feet in the air,
 overlaps) second. We went in circles for two days because every fix was judged on stand-ins that pull against
