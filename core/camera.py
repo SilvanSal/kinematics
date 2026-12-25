@@ -3,6 +3,9 @@
     python -m core.camera <clip>            solve out/<clip> and write out/<clip>/camera_v2.npz
     python -m core.camera <clip> --overlay out.jpg --frames 90,210,420
 
+Two kinds of shot: a far camera that stands still (below), and a close one that moves and sees one ring corner
+("mode": "corner" in the clip file; class Corner, solve_corner; there the position is C_t[f]).
+
 Ring coordinates (metres): x right, y up, z toward the camera, ring centre = 0, canvas top = 0.
 Pixel of a ring point X:   p = R[f] @ (X - C);  u = K[f,0,0] * p.x / p.z + K[f,0,2];  v likewise.
 
@@ -990,12 +993,874 @@ def save(clip, spec, P, frames, dup, log=print):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ one corner, close camera
+# A close camera (on the apron, on a shoulder or a small crane) sees one ring corner and MOVES by some centimetres. Things
+# at different distances then shift against each other, so it needs a position per picture and points with a distance.
+# Nothing is named by hand: ropes, corner, graphics, spacers and canvas points are found by themselves.
+CORNER_NG = 4 + 8 + 8 + 2                                         # rope heights, sag and sideways offset per side and rope, lens
+UNIT = 0.914                                                      # top to lowest rope while solving; real size: `ring_size`
+SAG_LEN = 6 * UNIT                                                # length of a rope while solving, only for the shape of the sag
+
+
+class Corner:
+    """Camera of n pictures. Its own axes: corner at 0, rope side 0 runs to the left (-x), side 1 to the right (+z), y up."""
+
+    def __init__(self, n, w, h):
+        self.n, self.w, self.h, self.cc = n, w, h, np.array([w / 2, h / 2])
+        self.R, self.lf, self.C, self.C0 = np.zeros((n, 3, 3)), np.zeros(n), np.zeros((n, 3)), np.zeros(3)
+        self.g = np.zeros(CORNER_NG)
+        self.g[:4] = RULE
+        self.lf_ref, self.f, self.j, self.uv = 0.0, np.zeros(0, int), np.zeros(0, int), np.zeros((0, 2))
+        self.D, self.rho, self.rope = np.zeros((0, 3)), np.zeros(0), None      # point = C0 + D / rho
+        self.fixed, self.move_sd, self.zoom_sd, self.track_sd, self.rope_sd = False, 0.02, 0.05, 0.7, 1.0
+
+    points = property(lambda s: s.C0 + s.D / s.rho[:, None])
+
+    def rope_points(self, side, i, t):
+        """Rope i of a side, t metres from the corner; and how much of the sag counts there."""
+        k, q = 4 * (t / SAG_LEN) * (1 - t / SAG_LEN), 4 * side + i
+        y, e = self.g[i] - k * self.g[4 + q], self.g[12 + q]
+        return np.where(side[:, None] == 0, np.c_[-t, y, e], np.c_[e, y, t]), k
+
+    def _k(self, f):
+        return self.g[20] + self.g[21] * (self.lf[f] - self.lf_ref) / np.log(2)
+
+    def image(self, f, p):
+        q = np.exp(self.lf[f])[:, None] * p[:, :2] / p[:, 2:]
+        return self.cc + q * (1 + self._k(f) * (q ** 2).sum(1) / self.cc[0] ** 2)[:, None]
+
+    def project(self, f, X):
+        return self.image(f, np.einsum("nij,nj->ni", self.R[f], X - self.C[f]))
+
+    def rays(self, f, uv):
+        q0 = uv - self.cc
+        q = q0
+        for _ in range(5):
+            q = q0 / (1 + self._k(f) * (q ** 2).sum(1) / self.cc[0] ** 2)[:, None]
+        d = np.c_[q / np.exp(self.lf[f])[:, None], np.ones(len(uv))]
+        return np.einsum("nji,nj->ni", self.R[f], d / np.linalg.norm(d, axis=1, keepdims=True))
+
+    def _jac(self, f, p):
+        """d(u,v) / d(p), / d(turn 3, log focal, position 3; position left 0), / d(lens 2)."""
+        z, s2, k = p[:, 2], self.cc[0] ** 2, self._k(f)
+        q = np.exp(self.lf[f])[:, None] * p[:, :2] / z[:, None]
+        rho = (q ** 2).sum(1) / s2
+        J, S = np.zeros((len(p), 2, 3)), np.zeros((len(p), 3, 3))
+        J[:, 0, 0] = J[:, 1, 1] = np.exp(self.lf[f]) / z
+        J[:, 0, 2], J[:, 1, 2] = -q[:, 0] / z, -q[:, 1] / z
+        M = (1 + k * rho)[:, None, None] * np.eye(2) + (2 * k / s2)[:, None, None] * q[:, :, None] * q[:, None]
+        J = M @ J
+        S[:, 0, 1], S[:, 0, 2], S[:, 1, 2] = p[:, 2], -p[:, 1], p[:, 0]
+        S -= S.transpose(0, 2, 1)
+        A = np.zeros((len(p), 2, 7))
+        A[:, :, :3] = J @ S
+        A[:, :, 3] = np.einsum("nij,nj->ni", M, q) + (self.g[21] / np.log(2) * rho)[:, None] * q
+        z2 = (self.lf[f] - self.lf_ref) / np.log(2)
+        return J, A, np.stack([rho[:, None] * q, (rho * z2)[:, None] * q], 2)
+
+    def _rope_rows(self):
+        q = self.rope
+        X, k = self.rope_points(q["side"], q["i"], q["t"])
+        p = np.einsum("nij,nj->ni", self.R[q["f"]], X - self.C[q["f"]])
+        J, A, E = self._jac(q["f"], p)
+        JR = J @ self.R[q["f"]]
+        A[:, :, 4:7] = -JR
+        nn = q["nn"][:, None]
+        r = ((self.image(q["f"], p) - q["uv"]) * q["nn"]).sum(1)
+        sd = self.rope_sd * q["sd"]
+        w = q["w"] / (1 + (r / sd) ** 2 / 9) ** 2 / sd ** 2
+        self.rope_err = r
+        return (nn @ A)[:, 0], nn, JR, E, k, r, w, (q["w"] * 9 * (r / sd) ** 2 / (9 + (r / sd) ** 2)).sum()
+
+    def _build(self):
+        n, N = self.n, 7 * self.n + CORNER_NG
+        G, ix = slice(7 * n, N), 7 * np.arange(n)
+        S, b, cost, back = np.zeros((N, N)), np.zeros(N), 0.0, None
+
+        def add(f, A, Bg, r, w):                                  # A (N,m,7), Bg (N,m,NG), r (N,m), w (N)
+            Aw = A * w[:, None, None]
+            H, v = np.einsum("nmi,nmj->nij", Aw, A), np.einsum("nmi,nm->ni", Aw, r)
+            X = np.einsum("nmi,nmj->nij", Aw, Bg)
+            for a in range(7):
+                b[ix + a] += np.bincount(f, v[:, a], n)
+                for c in range(7):
+                    S[ix + a, ix + c] += np.bincount(f, H[:, a, c], n)
+                for c in np.flatnonzero(np.any(X[:, a] != 0, axis=0)):
+                    x = np.bincount(f, X[:, a, c], n)
+                    S[ix + a, 7 * n + c] += x
+                    S[7 * n + c, ix + a] += x
+            S[G, G] += np.einsum("nmi,n,nmj->ij", Bg, w, Bg)
+            b[G] += np.einsum("nmi,n,nm->i", Bg, w, r)
+
+        if len(self.f):                                           # background points: direction + 1 / distance, eliminated
+            f, j, nt = self.f, self.j, len(self.D)
+            off = self.C[f] - self.C0
+            p = np.einsum("nij,nj->ni", self.R[f], self.D[j] - self.rho[j, None] * off)
+            J, A, E = self._jac(f, p)
+            r = self.image(f, p) - self.uv
+            JR = J @ self.R[f]
+            A[:, :, 4:7] = -self.rho[j, None, None] * JR
+            e2 = (r ** 2).sum(1) / self.track_sd ** 2
+            w = 1 / (1 + e2 / 9) ** 2 / self.track_sd ** 2
+            self.err, self.fit = np.sqrt((r ** 2).sum(1)), w * self.track_sd ** 2
+            cost += (9 * e2 / (9 + e2)).sum()
+            t1 = np.cross(self.D, np.where(np.abs(self.D[:, :1]) < 0.9, [[1.0, 0, 0]], [[0, 1.0, 0]]))
+            t1 /= np.linalg.norm(t1, axis=1, keepdims=True)
+            T = np.stack([t1, np.cross(self.D, t1)], 2)
+            B = np.concatenate([JR @ T[j], -np.einsum("nij,nj->ni", JR, off)[:, :, None]], 2)
+            Bg = np.zeros((len(f), 2, CORNER_NG))
+            Bg[:, :, 20:22] = E
+            add(f, A, Bg, r, w)
+
+            def summed(v):                                        # sum of the rows of v over each point
+                v = v.reshape(len(f), -1)
+                return np.stack([np.bincount(j, v[:, a], nt) for a in range(v.shape[1])], 1)
+            Bw = B * w[:, None, None]
+            V = summed(np.einsum("nmi,nmk->nik", Bw, B)).reshape(nt, 3, 3)
+            gv = summed(np.einsum("nmi,nm->ni", Bw, r))
+            V[:, [0, 1], [0, 1]] += 1e-3
+            V[:, 2, 2] += 1 / 0.3 ** 2                            # 1 / distance: 0.1 +- 0.3 per metre
+            gv[:, 2] += (self.rho - 0.1) / 0.3 ** 2
+            cost += ((self.rho - 0.1) ** 2 / 0.3 ** 2).sum()
+            Li = np.linalg.inv(np.linalg.cholesky(V))
+            LiT = Li.transpose(0, 2, 1)
+            W = np.einsum("nmi,nmk->nik", A, Bw) @ LiT[j]
+            Wg = summed(np.einsum("nmi,nmk->nik", E, Bw)).reshape(nt, 2, 3) @ LiT
+            Y = sp.csr_matrix((np.r_[W.ravel(), Wg.ravel()], (
+                np.r_[np.broadcast_to(7 * f[:, None, None] + np.arange(7)[None, :, None], W.shape).ravel(),
+                      np.broadcast_to(7 * n + 20 + np.arange(2)[None, :, None], Wg.shape).ravel()],
+                np.r_[np.broadcast_to(3 * j[:, None, None] + np.arange(3)[None, None], W.shape).ravel(),
+                      np.broadcast_to(3 * np.arange(nt)[:, None, None] + np.arange(3)[None, None], Wg.shape).ravel()])),
+                shape=(N, 3 * nt))
+            y = np.einsum("nij,nj->ni", Li, gv).ravel()
+            Q = (Y @ Y.T).tocsr()
+            S[np.repeat(np.arange(N), np.diff(Q.indptr)), Q.indices] -= Q.data
+            b -= Y @ y
+            back = Y, y, Li, T
+        if self.rope is not None:
+            q = self.rope
+            A, nn, JR, E, k, r, w, c = self._rope_rows()
+            cost += c
+            Bg, at, qq = np.zeros((len(r), 2, CORNER_NG)), np.arange(len(r)), 4 * q["side"] + q["i"]
+            Bg[at, :, q["i"]] = JR[:, :, 1]
+            Bg[at, :, 4 + qq] = -k[:, None] * JR[:, :, 1]
+            Bg[at, :, 12 + qq] = np.where(q["side"][:, None] == 0, JR[:, :, 2], JR[:, :, 0])
+            Bg[:, :, 20:22] = E
+            add(q["f"], A[:, None], nn @ Bg, r[:, None], w)
+        D2 = np.eye(n)[2:] - 2 * np.eye(n)[1:-1] + np.eye(n)[:-2]          # position and zoom change smoothly
+        D1 = np.eye(n)[1:] - np.eye(n)[:-1]
+        for c in range(3, 7):
+            v, sd, D = (self.lf, self.zoom_sd, D2) if c == 3 else (self.C[:, c - 4], self.move_sd, D2)
+            if c > 3 and self.fixed:
+                sd, D = 1e-6, D1
+            r = D @ v
+            S[np.ix_(ix + c, ix + c)] += D.T @ D / sd ** 2
+            b[ix + c] += D.T @ r / sd ** 2
+            cost += (r ** 2).sum() / sd ** 2
+        g = self.g                                                # size and height are free: held here
+        for a, r in ((np.r_[np.full(4, 0.25), np.zeros(18)], g[:4].mean() - RULE.mean()),
+                     (np.r_[1, 0, 0, -1, np.zeros(18)], g[0] - g[3] - UNIT)):
+            S[G, G] += np.outer(a, a) * 1e6
+            b[G] += a * r * 1e6
+            cost += r * r * 1e6
+        pr = np.r_[np.zeros(4), np.full(8, 0.03 ** -2), np.full(8, 0.006 ** -2), np.full(2, 0.05 ** -2)]
+        S[G, G] += np.diag(pr)
+        b[G] += pr * g
+        cost += (pr * g * g).sum()
+        return S, b, cost, back
+
+    def solve(self, iters=40, cov=False):
+        N = 7 * self.n + CORNER_NG
+        dg, lam, calm = np.arange(N), 1e-6, 0
+        S, b, cost, back = self._build()
+        self.converged = False
+        for _ in range(iters):
+            H = S.copy()
+            H[dg, dg] += lam * S[dg, dg] + 1e-9
+            try:
+                x = -sla.cho_solve(sla.cho_factor(H, lower=True, overwrite_a=True, check_finite=False), b, check_finite=False)
+            except sla.LinAlgError:
+                lam = max(lam * 10, 1e-9)
+                continue
+            old = self.R, self.lf, self.C, self.g, self.D, self.rho
+            dx = x[:7 * self.n].reshape(-1, 7)
+            self.R, self.C, self.g = expm(dx[:, :3]) @ self.R, self.C + dx[:, 4:], self.g + x[7 * self.n:]
+            self.lf = self.lf - np.log1p(-np.clip(dx[:, 3], -0.3, 0.3))
+            if back:
+                Y, y, Li, T = back
+                dd = -np.einsum("nji,nj->ni", Li, (y + Y.T @ x).reshape(-1, 3))
+                D = self.D + np.einsum("nij,nj->ni", T, dd[:, :2])
+                k = np.linalg.norm(D, axis=1)
+                self.D, self.rho = D / k[:, None], np.maximum((self.rho + dd[:, 2]) / k, 1e-4)
+            new = self._build()
+            if not new[2] <= cost:
+                self.R, self.lf, self.C, self.g, self.D, self.rho = old
+                lam = max(lam * 10, 1e-9)
+                if lam > 1e3:
+                    break
+                continue
+            gain, cost = cost - new[2], new[2]
+            S, b, _, back = new
+            lam = max(lam / 10, 1e-12)
+            calm = calm + 1 if gain < 1e-4 * cost and abs(np.median(dx[:, 3])) < 3e-4 and np.abs(dx[:, 4:]).max() < 5e-3 else 0
+            if calm == 2:
+                self.converged = True
+                break
+        self.cost = cost
+        if cov:
+            S[dg, dg] += 1e-9
+            self.cov = sla.cho_solve(sla.cho_factor(S, lower=True, overwrite_a=True, check_finite=False), np.eye(N), check_finite=False)
+        return cost
+
+    def pose(self, f, P, uv, rope, move_sd=3e-4, zoom_sd=2e-3, sd=0.5, iters=10):
+        """Camera of every picture from known points P seen at uv and the known ropes; smooth in time. One banded solve."""
+        n, N, at = self.n, 7 * self.n, 7 * np.arange(self.n)
+        self.rope, self.rope_sd = rope, 1.0
+        for _ in range(iters):
+            p = np.einsum("nij,nj->ni", self.R[f], P - self.C[f])
+            J, A, _ = self._jac(f, p)
+            A[:, :, 4:7] = -J @ self.R[f]
+            r = self.image(f, p) - uv
+            w = 1 / (1 + (r ** 2).sum(1) / sd ** 2 / 9) ** 2
+            self.err, self.fit = np.sqrt((r ** 2).sum(1)), w
+            w = w / sd ** 2 * np.minimum(1, 150 / np.maximum(np.bincount(f, w, n), 1))[f]    # neighbours are not independent
+            B, _, _, _, _, s, v, _ = self._rope_rows()
+            H, b = np.zeros((n, 7, 7)), np.zeros((n, 7))
+            for a in range(7):
+                b[:, a] = np.bincount(f, (A[:, :, a] * r).sum(1) * w, n) + np.bincount(rope["f"], B[:, a] * s * v, n)
+                for c in range(a + 1):
+                    H[:, a, c] = np.bincount(f, (A[:, :, a] * A[:, :, c]).sum(1) * w, n) + np.bincount(rope["f"], B[:, a] * B[:, c] * v, n)
+            ab, b, k, i = np.zeros((15, N)), b.ravel(), (1, -2, 1), np.arange(n - 2)
+            for a in range(7):
+                for c in range(a + 1):
+                    ab[a - c, at + c] += H[:, a, c]
+            for c in range(3, 7):
+                v, s = (self.lf, zoom_sd) if c == 3 else (self.C[:, c - 4], move_sd)
+                d = (v[2:] - 2 * v[1:-1] + v[:-2]) / s ** 2
+                for x in range(3):
+                    np.add.at(b, 7 * (i + x) + c, k[x] * d)
+                    for y in range(x + 1):
+                        np.add.at(ab[7 * (x - y)], 7 * (i + y) + c, k[x] * k[y] / s ** 2)
+            x = -sla.solveh_banded(ab, b, lower=True).reshape(n, 7)
+            self.R, self.lf, self.C = expm(x[:, :3]) @ self.R, self.lf + x[:, 3], self.C + x[:, 4:]
+            if np.abs(x).max() < 1e-5:
+                break
+        self.post = np.stack([sla.cho_solve_banded((sla.cholesky_banded(ab, lower=True), True), np.eye(N)[:, 7 * a:7 * a + 7])[7 * a:7 * a + 7]
+                              for a in np.unique(np.linspace(0, n - 1, 12).astype(int))])     # error of some pictures
+
+    def thin(self, pictures, points=True):
+        """The same camera for some of the pictures (all points that are still seen twice)."""
+        q, new = Corner(len(pictures), self.w, self.h), np.full(self.n, -1)
+        new[pictures] = np.arange(len(pictures))
+        q.R, q.lf, q.C, q.g = self.R[pictures].copy(), self.lf[pictures].copy(), self.C[pictures].copy(), self.g.copy()
+        q.C0, q.lf_ref, q.fixed, q.move_sd = self.C0.copy(), self.lf_ref, self.fixed, self.move_sd
+        if points and len(self.f):
+            k = new[self.f] >= 0
+            k &= np.bincount(self.j[k], minlength=len(self.D))[self.j] >= 2
+            u, j = np.unique(self.j[k], return_inverse=True)
+            q.f, q.j, q.uv, q.D, q.rho = new[self.f[k]], j, self.uv[k], self.D[u], self.rho[u]
+        if self.rope is not None:
+            k = new[self.rope["f"]] >= 0
+            q.rope = {a: b[k] for a, b in self.rope.items()}
+            q.rope["f"] = new[q.rope["f"]]
+        return q
+
+    def between(self, at, n):
+        """Cameras of pictures 0..n-1 from the cameras of the pictures `at`."""
+        from scipy.spatial.transform import Rotation, Slerp
+        q, t = Corner(n, self.w, self.h), np.arange(n)
+        q.R = Slerp(at, Rotation.from_matrix(self.R))(np.clip(t, at[0], at[-1])).as_matrix()
+        q.lf, q.C = np.interp(t, at, self.lf), np.stack([np.interp(t, at, c) for c in self.C.T], 1)
+        q.C0, q.g, q.lf_ref = self.C0.copy(), self.g.copy(), self.lf_ref
+        return q
+
+
+# -- automatic start: white bands -> lines -> four pairs of ropes that meet on one upright line
+def white_bands(im, step=4):
+    """Middle of every short bright, colourless run in every step-th column: x, y, thickness (px)."""
+    v = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+    w = ((v[..., 2] > 150) & (v[..., 1] < 70)).astype(np.int8)
+    lo, hi, out = im.shape[0] / 108, im.shape[0] / 23, []
+    for x in range(8, im.shape[1] - 8, step):
+        d = np.diff(np.r_[0, w[:, x], 0])
+        a, b = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+        k = (b - a >= lo) & (b - a <= hi)
+        out += [(x, (p + q - 1) / 2, q - p) for p, q in zip(a[k], b[k])]
+    return np.array(out, float).reshape(-1, 3)
+
+
+def band_lines(P, rng, tries=3000, tol=2.5, most=24):
+    """Straight lines y = m x + c through many bands: m, c, first x, last x, number."""
+    out = []
+    for _ in range(most):
+        if len(P) < 30:
+            break
+        i, j = rng.integers(0, len(P), (2, tries))
+        dx = P[j, 0] - P[i, 0]
+        k = (np.abs(dx) > 60) & (np.abs(dx) < 500)
+        m = (P[j[k], 1] - P[i[k], 1]) / dx[k]
+        c = P[i[k], 1] - m * P[i[k], 0]
+        c, m = c[np.abs(m) < 0.6], m[np.abs(m) < 0.6]
+        near = np.abs(m[:, None] * P[None, :, 0] + c[:, None] - P[None, :, 1]) < tol
+        q = near[near.sum(1).argmax()]
+        for _ in range(3):
+            a = np.polyfit(P[q, 0], P[q, 1], 1)
+            q = np.abs(np.polyval(a, P[:, 0]) - P[:, 1]) < tol
+        if q.sum() < 25:
+            break
+        if np.ptp(P[q, 0]) > 110:
+            out.append((a[0], a[1], P[q, 0].min(), P[q, 0].max(), int(q.sum())))
+        P = P[~q]
+    return out
+
+
+def rope_fan(lines, w):
+    """Four lines on the left and four on the right that meet in pairs, one above the other at equal distances."""
+    from itertools import combinations
+    A, B = [q for q in lines if q[0] < 0.02], [q for q in lines if q[0] > -0.02]
+    pairs, best = [], (0, None)
+    for i, a in enumerate(A):
+        for j, b in enumerate(B):
+            if b[0] - a[0] > 0.02:
+                x = (a[1] - b[1]) / (b[0] - a[0])
+                if -200 < x < w + 200 and a[2] < x - 60 and b[3] > x + 60:
+                    pairs.append((x, a[0] * x + a[1], i, j))
+    pairs = np.array(pairs).reshape(-1, 4)
+    for x0 in np.unique(np.round(pairs[:, 0] / 10) * 10):
+        q = pairs[np.abs(pairs[:, 0] - x0) < 30]
+        q = q[np.argsort(q[:, 1])]
+        for c in combinations(range(len(q)), 4):
+            z = q[list(c)]
+            a, b, d = [A[int(i)] for i in z[:, 2]], [B[int(j)] for j in z[:, 3]], np.diff(z[:, 1])
+            if len(set(z[:, 2])) < 4 or len(set(z[:, 3])) < 4 or d.min() < 50 or d.max() / d.min() > 1.25:
+                continue
+            if (np.diff([p[0] for p in a]) > 0).any() or (np.diff([p[0] for p in b]) < 0).any():
+                continue
+            s = sum(p[4] for p in a + b) - 200 * (d.max() / d.min() - 1) - 3 * np.std(z[:, 0])
+            if s > best[0]:
+                best = s, z, a, b
+    return best
+
+
+def _corner_job(job):
+    """Automatic camera of one picture (own process): score, picture, position 3, log focal, pan, tilt, roll."""
+    from scipy.optimize import least_squares
+    i, im = job
+    cv2.setNumThreads(1)
+    h, w = im.shape[:2]
+    P, best = white_bands(im), (0, None)
+    for seed in range(3):
+        best = max(best, rope_fan(band_lines(P, np.random.default_rng(seed)), w), key=lambda x: x[0])
+    if best[1] is None:
+        return None
+    _, z, a, b = best
+    x0, rows = z[:, 0].mean(), []
+    for r in range(4):
+        for side, (m, c, *_) in ((0, a[r]), (1, b[r])):
+            q = P[np.abs(m * P[:, 0] + c - P[:, 1]) < 3]
+            q = q[q[:, 0] < x0 - 55] if side == 0 else q[q[:, 0] > x0 + 55]
+            rows.append(np.c_[np.full(len(q), side), np.full(len(q), r), q[:, :2]])
+    rows = np.concatenate(rows)
+    top = np.c_[np.zeros(len(rows)), RULE[rows[:, 1].astype(int)], np.zeros(len(rows))]
+
+    def off(q):                                                   # vertical distance to the rope drawn as a line
+        R, F = look(*q[4:7]), np.exp(q[3])
+        n = np.cross((top - q[:3]) @ R.T, np.where(rows[:, :1] == 0, -R[:, 0], R[:, 2]))
+        return -(n[:, 0] * (rows[:, 2] - w / 2) + n[:, 2] * F) / n[:, 1] + h / 2 - rows[:, 3]
+    fits = []
+    for dist in (4, 7, 11):
+        for turn in (0.5, 0.8, 1.1):
+            F = np.median(np.diff(z[:, 1])) / 0.305 * dist
+            q0 = np.r_[-dist * np.sin(turn), 1.6, dist * np.cos(turn), np.log(F), turn - (x0 - w / 2) / F, 0.05, 0]
+            fits.append(least_squares(off, q0, x_scale=[1, 0.3, 1, 0.1, 0.05, 0.05, 0.02], loss="soft_l1", f_scale=2, max_nfev=200))
+    return best[0], i, min(fits, key=lambda s: s.cost).x
+
+
+def still_graphics(pics):
+    """Boxes of what stands still while the camera moves (scoreboard, station logo)."""
+    g = np.stack([cv2.cvtColor(p, cv2.COLOR_BGR2GRAY)[::2, ::2] for p in pics]).astype(np.float32)
+    mid = np.median(g, 0)
+    edge = np.hypot(cv2.Sobel(mid, cv2.CV_32F, 1, 0), cv2.Sobel(mid, cv2.CV_32F, 0, 1)) > 120
+    still = edge & (np.median(np.abs(g - mid), 0) < 6)
+    m = cv2.morphologyEx((still * 255).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((21, 41), np.uint8))
+    n, _, box, _ = cv2.connectedComponentsWithStats(m)
+    inked = [still[y:y + h, x:x + w].sum() for x, y, w, h, _ in box]
+    return [(2 * x - 8, 2 * y - 8, 2 * (x + w) + 8, 2 * (y + h) + 8) for (x, y, w, h, _), k in list(zip(box, inked))[1:]
+            if k > 150 and w * h > 600]
+
+
+def _grey(im):
+    return cv2.createCLAHE(2.5, (12, 8)).apply(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY))
+
+
+def _alike(a, p, b, q, size, least):
+    """Does picture b at q (N,2) look like picture a at p?"""
+    ok = np.zeros(len(p), bool)
+    for i in range(len(p)):
+        x, y = (cv2.getRectSubPix(im, (size, size), (float(u[0]), float(u[1]))).astype(float).ravel() for im, u in ((a, p[i]), (b, q[i])))
+        x, y = x - x.mean(), y - y.mean()
+        nx, ny = np.linalg.norm(x), np.linalg.norm(y)
+        ok[i] = nx * ny > 0 and x @ y / nx / ny > least and 0.5 < nx / ny < 2
+    return ok
+
+
+def _free(uv, w, h, boxes, m=12):
+    ok = (uv[:, 0] > m) & (uv[:, 0] < w - m) & (uv[:, 1] > m) & (uv[:, 1] < h - m)
+    for a, b, c, d in boxes:
+        ok &= ~((uv[:, 0] > a - m) & (uv[:, 0] < c + m) & (uv[:, 1] > b - m) & (uv[:, 1] < d + m))
+    return ok
+
+
+def look_up(P, r, gr, p, f, gf, boxes, X=None, win=32, size=25, levels=2):
+    """Points p of picture r found again in picture f. The camera says where a thing that stands still must be, so people
+    drop out by themselves. X: the points in space, when already known. Returns which, and where."""
+    K = [np.array([[np.exp(P.lf[i]), 0, P.cc[0]], [0, np.exp(P.lf[i]), P.cc[1]], [0, 0, 1]]) for i in (r, f)]
+    H = K[0] @ P.R[r] @ P.R[f].T @ np.linalg.inv(K[1])
+    w = cv2.warpPerspective(gf, H, (P.w, P.h), flags=cv2.INTER_LINEAR)
+    p = p.astype(np.float32)[:, None]
+    g = p.copy()
+    if X is not None:
+        u = np.c_[P.project(np.full(len(X), f), X), np.ones(len(X))] @ H.T
+        g = (u[:, :2] / u[:, 2:]).astype(np.float32)[:, None]
+    how = dict(winSize=(size, size), maxLevel=levels, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
+    q, s1, _ = cv2.calcOpticalFlowPyrLK(gr, w, p, g.copy(), **how)
+    back, s2, _ = cv2.calcOpticalFlowPyrLK(w, gr, q, p.copy(), **how)
+    ok = (s1.ravel() == 1) & (s2.ravel() == 1) & (np.linalg.norm((back - p)[:, 0], axis=1) < 0.3)
+    ok &= np.linalg.norm((q - g)[:, 0], axis=1) < win
+    u = np.c_[q[:, 0], np.ones(len(q))] @ np.linalg.inv(H).T
+    u = u[:, :2] / u[:, 2:]
+    ok &= _free(u, P.w, P.h, boxes)
+    ok[ok] = _alike(gr, p[ok, 0], w, q[ok, 0], size, 0.85)
+    return np.flatnonzero(ok), u[ok].astype(float)
+
+
+def corner_points(P, grey, refs, boxes, ex, per_cell=30):
+    """Points chosen in the pictures `refs` and looked up in all pictures of grey {picture: image}."""
+    def one(r):
+        m = np.zeros((P.h, P.w), np.uint8)
+        m[20:-20, 20:-20] = 255
+        for a, b, c, d in boxes:
+            m[max(0, b - 12):d + 12, max(0, a - 12):c + 12] = 0
+        p, ch, cw = [], P.h // 4, P.w // 6
+        for a in range(4):
+            for b in range(6):
+                s = np.s_[a * ch:(a + 1) * ch, b * cw:(b + 1) * cw]
+                q = cv2.goodFeaturesToTrack(grey[r][s], per_cell, 0.02, 12, mask=m[s])
+                if q is not None:
+                    p.append(q[:, 0] + [b * cw, a * ch])
+        p = np.concatenate(p).astype(float)
+        F, I, U = [np.full(len(p), r)], [np.arange(len(p))], [p]
+        for f in grey:
+            if f != r:
+                k, u = look_up(P, r, grey[r], p, f, grey[f], boxes)
+                F, I, U = F + [np.full(len(k), f)], I + [k], U + [u]
+        F, I, U = np.concatenate(F), np.concatenate(I), np.concatenate(U)
+        lo, hi = np.full(len(p), 1 << 30), np.zeros(len(p), int)
+        np.minimum.at(lo, I, F)
+        np.maximum.at(hi, I, F)
+        good = (np.bincount(I) >= 6) & (hi - lo >= 7)             # seen often and over a long time
+        return F[good[I]], I[good[I]], U[good[I]]
+    F, J, U, home, n = [], [], [], [], 0
+    for r, (f, i, u) in zip(refs, ex.map(one, refs)):
+        k, i = np.unique(i, return_inverse=True)
+        F, J, U, home = F + [f], J + [i + n], U + [u], home + [np.full(len(k), r)]
+        n += len(k)
+    return np.concatenate(F), np.concatenate(J), np.concatenate(U), np.concatenate(home)
+
+
+def corner_ropes(P, f, im, win, boxes=(), rad=0.02, step=14):
+    """Ropes of one picture by their bright band, sub-pixel: rows side, rope, t, u, v, normal 2, half width px, weight."""
+    g, out = cv2.GaussianBlur(im.max(2).astype(np.float32), (0, 0), 0.8), []
+    for side in (0, 1):
+        for i in range(4):
+            def seen(t):
+                p = (P.rope_points(np.full(len(t), side), np.full(len(t), i), t)[0] - P.C[f]) @ P.R[f].T
+                ok = p[:, 2] > 0.6
+                return ok, P.image(np.full(len(t), f), np.where(ok[:, None], p, 1.0)), p[:, 2]
+            t = np.linspace(0.15, SAG_LEN, 260)
+            ok, uv, _ = seen(t)
+            ok &= _free(uv, P.w, P.h, ())
+            if ok.sum() < 5:
+                continue
+            t, uv = t[ok], uv[ok]
+            way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(uv, axis=0), axis=1))]
+            if way[-1] < 6 * step:
+                continue
+            t = np.interp(np.arange(0, way[-1], step), way, t)
+            _, uv, z = seen(t)
+            d = np.gradient(uv, axis=0)
+            d /= np.linalg.norm(d, axis=1, keepdims=True)
+            nn, hw, k = np.c_[-d[:, 1], d[:, 0]], rad * np.exp(P.lf[f]) / z, _free(uv, P.w, P.h, boxes)
+            t, uv, nn, hw = t[k], uv[k], nn[k], hw[k]
+            if len(t) < 5:
+                continue
+            o = np.arange(-int(np.ceil(win / rad * 6)) - 15, int(np.ceil(win / rad * 6)) + 16) / 6
+            q = (uv[:, None] + nn[:, None] * (o[None] * hw[:, None])[..., None]).astype(np.float32)
+            I = cv2.remap(g, q[..., 0], q[..., 1], cv2.INTER_LINEAR)
+            for z_ in np.array_split(np.arange(len(t)), max(1, len(t) // 4)):
+                if len(z_) < 3 or np.ptp(t[z_]) > 1.5:
+                    continue
+                y = np.median(I[z_], 0)
+                cs, j = np.r_[0, np.cumsum(y)], np.arange(15, len(o) - 15)
+                inner = (cs[j + 6] - cs[j - 5]) / 11
+                left, right = (cs[j - 8] - cs[j - 15]) / 7, (cs[j + 16] - cs[j + 9]) / 7
+                sc = inner - np.maximum(left, right)              # bright, darker on both sides
+                b = int(sc.argmax())
+                rival = np.delete(sc, np.s_[max(0, b - 9):b + 10])
+                conf = sc[b] - max(0.0, rival.max() if len(rival) else 0.0)
+                if sc[b] < 45 or b in (0, len(sc) - 1) or conf < 20:
+                    continue
+                e = []
+                for sg, low in ((-1, left[b]), (1, right[b])):
+                    lev, x = 0.5 * (inner[b] + low), j[b]
+                    while 0 < x < len(o) - 1 and abs(x - j[b]) < 14 and y[x] > lev:
+                        x += sg
+                    e.append(x - sg + sg * np.clip((y[x - sg] - lev) / max(y[x - sg] - y[x], 1e-6), 0, 1))
+                if not 0.6 < (e[1] - e[0]) / 12 < 1.5:
+                    continue
+                c, off = z_[len(z_) // 2], np.interp(sum(e) / 2, np.arange(len(o)), o)
+                out.append((side, i, t[c], *(uv[c] + nn[c] * off * hw[c]), *nn[c], hw[c], min(1, conf / 60)))
+    return np.array(out).reshape(-1, 9)
+
+
+def rope_table(rows, n):
+    """Rope rows per picture [(picture, rows)] as one table; one rope in one picture counts for at most 5 measurements."""
+    a = np.concatenate([r for _, r in rows])
+    f = np.concatenate([np.full(len(r), i) for i, r in rows]).astype(int)
+    side, i = a[:, 0].astype(int), a[:, 1].astype(int)
+    key = 8 * f + 4 * side + i
+    return dict(f=f, side=side, i=i, t=a[:, 2], uv=a[:, 3:5], nn=a[:, 5:7],
+                w=a[:, 8] * np.minimum(1, 5 / np.bincount(key, minlength=8 * n)[key]), sd=np.maximum(0.7, 0.2 * a[:, 7]))
+
+
+def spacers(P, pics):
+    """Dark straps that tie the four ropes together: distance from the corner per side [[...], [...]]. pics {picture: image}."""
+    t, out, step = np.arange(0.3, 6.5, 0.01), [], 12              # a strap has bright rope 12 cm to either side
+    for side in (0, 1):
+        hit, all_ = np.zeros(len(t)), np.zeros(len(t))
+        for f, im in pics.items():
+            v = np.full((4, len(t)), np.nan)
+            for i in range(4):
+                p = (P.rope_points(np.full(len(t), side), np.full(len(t), i), t)[0] - P.C[f]) @ P.R[f].T
+                ok = p[:, 2] > 0.6
+                uv = P.image(np.full(len(t), f), np.where(ok[:, None], p, 1.0))
+                ok &= _free(uv, P.w, P.h, P.boxes)
+                q = np.round(uv[ok]).astype(int)
+                v[i, ok] = cv2.blur(im.max(2), (3, 3))[q[:, 1], q[:, 0]]
+            mid, a, b = v[:, step:-step], v[:, :-2 * step], v[:, 2 * step:]
+            near = ((a > 150) & (b > 150)).sum(0) >= 3
+            all_[step:-step] += near
+            hit[step:-step] += near & (((mid < 0.6 * np.minimum(a, b)) & (a > 150) & (b > 150)).sum(0) >= 3)
+        s = np.where(all_ >= 3, hit / np.maximum(all_, 1), 0)
+        found = []
+        while s.max() > 0.35:
+            m = int(s.argmax())
+            k = np.arange(max(0, m - 12), min(len(t), m + 13))
+            k = k[s[k] > 0.5 * s[m]]
+            found.append(float(t[k].mean()))
+            s[max(0, m - 40):m + 40] = 0
+        out.append(sorted(found))
+    return out
+
+
+def canvas_marks(P, point, uv, f, pics):
+    """Level of the canvas from painted marks: known cameras see a mark from slightly different places, so there is one
+    level where all marks stand still. Points count when they are surrounded by canvas blue and white. Level, sd, number."""
+    from scipy.optimize import minimize_scalar
+    blue = {}
+    for i, im in pics.items():
+        h = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+        b = (h[..., 0] > 100) & (h[..., 0] < 125) & (h[..., 1] > 110) & (h[..., 2] > 90)
+        blue[i] = [cv2.boxFilter(x.astype(np.float32), -1, (41, 25)) for x in (b | ((h[..., 1] < 60) & (h[..., 2] > 170)), b)]
+    use = []
+    o = np.argsort(point, kind="stable")
+    for k in np.split(o, np.flatnonzero(np.diff(point[o])) + 1):
+        s = [[b[int(uv[a, 1]), int(uv[a, 0])] for b in blue[f[a]]] for a in k if f[a] in blue]
+        if len(k) > 25 and len(s) > 2:
+            both, only = np.median(s, 0)
+            if both > 0.9 and 0.1 < only < 0.95:
+                use.append((f[k], P.rays(f[k], uv[k]), uv[k]))
+    if len(use) < 8:
+        return None
+
+    def err(y):
+        e = []
+        for i, d, u in use:
+            X = np.median(P.C[i] + ((y - P.C[i, 1]) / d[:, 1])[:, None] * d, 0)
+            e.append(np.minimum(np.linalg.norm(P.project(i, np.tile(X, (len(i), 1))) - u, axis=1), 3).mean())
+        return np.array(e)
+    ys = np.arange(-0.15, 0.41, 0.01)
+    E = np.array([err(y) for y in ys])                            # level x mark
+    rng = np.random.default_rng(0)
+    tries = [ys[E[:, rng.integers(0, len(use), len(use))].sum(1).argmin()] for _ in range(200)]
+    return float(ys[E.sum(1).argmin()]), float(max(0.02, 1.5 * np.std(tries))), len(use)
+
+
+def second_view(P, q, L):
+    """Level of the canvas and size of the ring from ONE picture of another camera that sees the same ring as a whole.
+    q (from the anchor file): image rows of the far and near ropes at some columns, columns of the spacers on the top ropes,
+    and canvas marks seen in both cameras. Ropes, spacers and marks tie the two cameras together. L: ring side so far.
+    Returns level, sd, ring side, its sd, median error (px)."""
+    from scipy.optimize import least_squares
+    side = q["side"]                                              # our rope side that is the far side there
+    far, near = [[np.array(r, float) for r in q[k]] for k in ("far_ropes", "near_ropes")]
+    marks = np.array(q["marks"], float)
+    d = P.rays(np.full(len(marks), q["at"]), marks[:, 2:])
+    C, cc = P.C[q["at"]], np.array(q["size"]) / 2
+    s1, s2, sag = q["spacers"][0], q["spacers"][1], P.g[4 + 4 * side:8 + 4 * side]
+    s = np.linspace(-0.5, L + 0.5, 60)
+    along, deep = (np.array([-1.0, 0, 0]), np.array([0, 0, 1.0])) if side == 0 else (np.array([0, 0, 1.0]), np.array([-1.0, 0, 0]))
+    turn = 0.0 if side == 0 else np.pi / 2
+
+    def see(x, X):
+        p = (X - x[:3]) @ look(x[4] + turn, x[5], x[6]).T
+        return cc + np.exp(x[3]) * p[:, :2] / p[:, 2:]
+
+    def on(i, s, z, up=0.0):
+        t = np.atleast_1d(s)
+        return t[:, None] * along + np.outer(np.full(len(t), z), deep) + np.outer(P.g[i] - 4 * t / L * (1 - t / L) * sag[i] + up, [0, 1, 0])
+
+    def off(x):
+        r = []
+        for i in range(4):
+            for z, up, (u, v) in ((0.0, 0.0, far[i]), (x[7], x[11 + i], near[i])):
+                a = see(x, on(i, s, z, up))
+                a = a[np.argsort(a[:, 0])]
+                r += list((np.interp(u, a[:, 0], a[:, 1]) - v) / 2)
+        for z, w, u in ((0.0, (s1, s2), q["spacer_far_px"]), (x[7], x[9:11], q["spacer_near_px"])):
+            r += [(see(x, on(0, w_, z))[0, 0] - u_) / 2 for w_, u_ in zip(w, u)]
+        X = C + ((x[8] - C[1]) / d[:, 1])[:, None] * d
+        r += list((see(x, X) - marks[:, :2]).ravel() / 1.5)
+        return np.r_[r, x[11:15] / 0.02, (x[9:11] - [s1, s2]) / 0.05, (x[7] - L) / 0.05, x[6] / 0.02]
+    mid, fits = (s1 + s2) / 2, []
+    for D in (25, 50, 90):
+        for e in (0.1, 0.2):
+            x0 = np.r_[mid * along + (5 + D) * deep + [0, 1 + D * np.sin(e), 0], np.log(q["px_per_m"] * D), 0, e, 0, L, 0.2, s1, s2, np.zeros(4)]
+            fits.append(least_squares(off, x0, x_scale=np.r_[3, 3, 20, 0.3, 0.02, 0.02, 0.02, np.full(8, 0.05)], max_nfev=600))
+    b = min(fits, key=lambda f: f.cost)
+    sd = np.sqrt(np.diag(np.linalg.pinv(b.jac.T @ b.jac)) * max(1, 2 * b.cost / 40))
+    P.other = b.x, see
+    return float(b.x[8]), float(max(0.01, sd[8])), float(b.x[7]), float(sd[7]), float(np.median(np.abs(b.fun[:-8])) * 2)
+
+
+CORNER_TURN = {"FR": np.eye(3), "NL": np.diag([-1.0, 1, -1]), "FL": np.array([[0, 0, 1.0], [0, 1, 0], [-1, 0, 0]]),
+               "NR": np.array([[0, 0, -1.0], [0, 1, 0], [1, 0, 0]])}               # corner axes -> ring axes
+CORNER_SIDES = {"FR": "FR", "FL": "LF", "NL": "NL", "NR": "RN"}                    # its rope sides: left, right
+
+
+def _part_job(job):
+    """The key pictures solved again, with a part of the shot left out (own process): positions, focals, heights."""
+    Q, block = job
+    k = (Q.f * 8 // Q.n) != block
+    k &= np.bincount(Q.j[k], minlength=len(Q.D))[Q.j] >= 2
+    u, j = np.unique(Q.j[k], return_inverse=True)
+    Q.f, Q.uv, Q.j, Q.D, Q.rho = Q.f[k], Q.uv[k], j, Q.D[u], Q.rho[u]
+    k = (Q.rope["f"] * 8 // Q.n) != block
+    Q.rope = {a: b[k] for a, b in Q.rope.items()}
+    Q.solve(iters=12)
+    return Q.C.mean(0), Q.lf.mean(), Q.g[:4], Q.cost
+
+
+def solve_corner(clip, spec, seed=None, leave=0.0, workers=8, log=print):
+    """Camera of a shot with one ring corner in view and a camera that may move.
+    seed: use the automatic start of this picture instead of the best one (start test); leave: part of the known points
+    that is left out of the last solve and only looked at (`P.held`, error in px)."""
+    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+    t0 = time.time()
+
+    def say(text):
+        log(f"[{time.time() - t0:5.0f} s] {text}")
+    c = Clip(clip, spec)
+    for f in c.boxes:                                             # only the people in the ring; the crowd is useful
+        c.boxes[f] = [b for b in c.boxes[f] if b[3] - b[1] > 0.4 * c.h]
+    frames, dup, (F, J, U), _ = follow(c, log=say)
+    n = len(frames)
+    step = max(6, round(n / 54))
+    keys = np.arange(0, n, step)
+    refs = keys[step // 6::4] if len(keys) > 8 else keys
+    index = {f: i for i, f in enumerate(frames)}
+    pics = {index[f]: im for f, im in c.read() if f in index and index[f] in set(keys)}
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "3")
+    with ProcessPoolExecutor(workers) as pool, ThreadPoolExecutor(workers) as ex:
+        # 1. start: ropes and corner found in single pictures; the best one is carried along the background tracks
+        tries = [t for t in pool.map(_corner_job, pics.items()) if t]
+        if not tries:
+            raise SystemExit("no ring corner found: name points by hand (README) and use the ordinary solver")
+        _, i0, q = max(tries, key=lambda t: t[0]) if seed is None else min(tries, key=lambda t: abs(t[1] - seed))
+        say(f"corner found by itself in {len(tries)} of {len(pics)} pictures, start: {frames[i0]}, focal {np.exp(q[3]):.0f}")
+        P = Corner(n, c.w, c.h)
+        P.boxes = still_graphics(list(pics.values()))
+        say(f"graphics that stand still: {[tuple(int(v) for v in b) for b in P.boxes]}")
+        P.C[:], P.C0, P.lf[:], P.lf_ref, P.R[:] = q[:3], q[:3].copy(), q[3], q[3], look(*q[4:7])
+        order = np.argsort(F, kind="stable")
+        cut, D, known = np.searchsorted(F[order], np.arange(n + 1)), np.zeros((J.max() + 1, 3)), np.zeros(J.max() + 1, bool)
+        for way in (range(i0, n), range(i0 - 1, -1, -1)):
+            R, lf = P.R[i0], P.lf[i0]
+            for i in way:
+                k = order[cut[i]:cut[i + 1]]
+                o = k[known[J[k]]]
+                if i != i0 and len(o) >= 8:
+                    R, lf, _ = turn_zoom(R, lf, D[J[o]], U[o], P.cc)
+                P.R[i], P.lf[i] = R, lf
+                k = k[~known[J[k]]]
+                D[J[k]], known[J[k]] = P.rays(np.full(len(k), i), U[k]), True
+        P.f, P.j, P.uv, P.D, P.rho = F, J, U, D, np.full(len(D), 0.1)
+        # 2. key pictures: tracks and ropes with one position, good enough to know where things must be
+        Q, Q.fixed = P.thin(keys), True
+        for win, sd in ((0.13, 4), (0.08, 2), (0.05, 1)):
+            Q.rope = rope_table(list(ex.map(lambda i: (i, corner_ropes(Q, i, pics[keys[i]], win, P.boxes)), range(len(keys)))), len(keys))
+            Q.track_sd, Q.rope_sd = sd, sd
+            Q.solve(12)
+        say(f"first camera: position {Q.C[0].round(2)}, focal {np.exp(np.median(Q.lf)):.0f}")
+        # 3. points looked up over the whole shot; now the position is free
+        grey = dict(enumerate(ex.map(_grey, [pics[k] for k in keys])))
+        costs = {}
+        for turn in range(2):
+            f, j, u, home = corner_points(Q, grey, [int(np.searchsorted(keys, r)) for r in refs], P.boxes, ex)
+            first = np.unique(j, return_index=True)[1]
+            X = Q.C[f[first]] + 9 * Q.rays(f[first], u[first]) - Q.C.mean(0)
+            Q.C0, Q.f, Q.j, Q.uv = Q.C.mean(0), f, j, u
+            Q.D, Q.rho = X / np.linalg.norm(X, axis=1)[:, None], 1 / np.linalg.norm(X, axis=1)
+            Q.rope = rope_table(list(ex.map(lambda i: (i, corner_ropes(Q, i, pics[keys[i]], 0.05, P.boxes)), range(len(keys)))), len(keys))
+            Q.lf_ref, Q.track_sd, Q.rope_sd = float(np.median(Q.lf)), 2.0, 1.0
+            if turn == 0:
+                Q.solve(10)
+                Q.track_sd = 0.7
+                costs["one position"] = Q.solve(12), float(np.median(Q.err)), float(np.median(np.abs(Q.rope_err)))
+                Q.fixed, Q.track_sd = False, 2.0
+            Q.solve(10)
+            Q.track_sd = 0.7
+            costs["free position"] = Q.solve(40, cov=turn == 1), float(np.median(Q.err)), float(np.median(np.abs(Q.rope_err)))
+            say(f"{len(Q.D)} points, {len(f)} sightings" + "; ".join([""] + [f"{a}: cost {x:.0f}, points {y:.2f} px, ropes {z:.2f} px" for a, (x, y, z) in costs.items()]))
+        P.costs = costs
+        good = np.bincount(Q.j, Q.fit, len(Q.D)) / np.bincount(Q.j, minlength=len(Q.D)) > 0.5
+        parts = pool.map(_part_job, [(Q.thin(np.arange(Q.n)), b) for b in range(8)])
+        # 4. all pictures: the points and ropes are known now, only the cameras are solved
+        points, base = Q.points, grey
+        A = Q.between(keys, n)
+        A.boxes, near = P.boxes, {r: np.flatnonzero((home == np.searchsorted(keys, r)) & good) for r in refs}
+        own = Q.uv[np.unique(Q.j, return_index=True)[1]]           # the first sighting is the picture it was chosen in
+
+        def picture(job):
+            i, im = job
+            g, out = _grey(im), []
+            for r in sorted(refs, key=lambda r: abs(r - i))[:3]:
+                k = near[r]
+                if len(k) > 3:
+                    a, u = look_up(A, r, base[int(np.searchsorted(keys, r))], own[k], i, g, P.boxes, points[k], 12, 21, 1)
+                    out.append((np.full(len(a), i), k[a], u))
+            return out, (i, corner_ropes(A, i, im, 0.04, P.boxes))
+        seen, rows, batch = [], [], []
+        for f, im in c.read():
+            if f in index:
+                batch.append((index[f], im))
+            if len(batch) == 32 or f == frames[-1]:
+                for a, b in ex.map(picture, batch):
+                    seen, rows = seen + a, rows + [b]
+                batch = []
+        f, j, u = (np.concatenate(z) for z in zip(*seen))
+        held = np.random.default_rng(1).random(len(points)) < leave
+        k = ~held[j]
+        A.pose(f[k], points[j[k]], u[k], rope_table(rows, n))
+        say(f"all pictures: points {np.median(A.err):.2f} px, ropes {np.median(np.abs(A.rope_err)):.2f} px, {np.bincount(f[k], minlength=n).min()} points in the emptiest")
+        if leave:
+            A.held = np.linalg.norm(A.project(f[~k], points[j[~k]]) - u[~k], axis=1)
+        A.seen, A.costs, A.keys, A.Q = (f, j, u), costs, keys, Q
+        # 5. size of the ring and level of the canvas
+        A.straps = spacers(A, pics)
+        L = [s[0] + s[1] if len(s) == 2 else 3 * s[0] for s in A.straps if len(s) in (1, 2)]
+        two = [s[0] + s[1] for s in A.straps if len(s) == 2]
+        L = float(np.mean(two or L)) if L else 6 * UNIT
+        A.ring, A.ring_sd = L, 0.05 if two else 0.10
+        A.clues = {}
+        got = canvas_marks(A, j, u, f, pics)
+        if got:
+            A.clues["marks"] = got[:2]
+        if "second_view" in spec:
+            y, sd, side, side_sd, e = second_view(A, dict(spec["second_view"], at=index[spec["second_view"]["frame"]]), L)
+            A.clues["second view"] = y, sd
+            if not two:                                           # the depth of the ring there; weaker than two spacers here
+                A.ring, A.ring_sd = (L + side) / 2, 0.06
+            say(f"second view: ring side {side:.3f} +- {side_sd:.3f}, canvas {y:.3f} +- {sd:.3f}, error {e:.1f} px")
+        A.parts = [p for p in parts]
+        say(f"spacers {[[round(x, 2) for x in s] for s in A.straps]}, ring side {A.ring:.2f} (rope span {UNIT}), canvas {({a: (round(b, 3), round(s, 3)) for a, (b, s) in A.clues.items()})}")
+    return A, frames, dup
+
+
+def save_corner(clip, spec, A, frames, dup, log=print):
+    c, corner = Clip(clip, spec), spec.get("corner", "FR")
+    side = spec["ring_side"]                                      # real length of a rope side (m), see the note in the file
+    s, half, M = side / A.ring, side / 2, CORNER_TURN[corner]
+    clues = {a: v for a, v in A.clues.items()} or {"ropes": (0.0, 0.05)}
+    y, sd = np.array(list(clues.values())).T
+    w = sd ** -2.0
+    y0, y_sd = float((y * w).sum() / w.sum()), float(max(w.sum() ** -0.5, abs(y - (y * w).sum() / w.sum()).max() / 2)) * s
+    at = np.array([CORNERS[corner][0] * half, 0, CORNERS[corner][1] * half])
+
+    def place(X):
+        return (X - [0, y0, 0]) @ M.T * s + at
+    N = c.total
+    src = np.full(N, -1)
+    src[frames] = np.arange(len(frames))
+    for f, g in dup.items():
+        src[f] = src[g]
+    ok, K, R = src >= 0, np.full((N, 3, 3), np.nan), np.full((N, 3, 3), np.nan)
+    i, Ct, k, e = src[ok], np.full((N, 3), np.nan), np.full(N, np.nan), np.full(N, np.nan)
+    K[ok] = np.eye(3)
+    K[ok, 0, 0] = K[ok, 1, 1] = np.exp(A.lf[i])
+    K[ok, :2, 2] = A.cc
+    R[ok], Ct[ok], k[ok] = A.R[i] @ M.T, place(A.C[i]), A._k(i)
+    # error at the middle of the ring, from the solve; the floor covers what the solve cannot know
+    J, B, _ = A._jac(np.zeros(1, int), (np.array([[0, 0, np.linalg.norm(A.C.mean(0)) * 0.6]])))
+    B[:, :, 4:7] = -J @ A.R[:1]
+    e[ok] = np.hypot(SD_SCALE * np.sqrt(np.mean([np.trace(B[0] @ V @ B[0].T) / 2 for V in A.post])), spec.get("sd_floor", 1.5))
+    C = np.nanmean(Ct, 0)
+    # free directions: 0 = size of everything (ring side : rope span), 1 = farther away with longer focal
+    n, Q = A.Q.n, A.Q
+    away = Q.C.mean(0) / np.linalg.norm(Q.C.mean(0))
+    pull = np.zeros(7 * n + CORNER_NG)
+    for a in range(3):
+        pull[7 * np.arange(n) + 4 + a] = away[a] / n
+    v = Q.cov @ pull
+    v /= pull @ v
+    far = np.array([p[0] @ away for p in A.parts])
+    far = max(jackknife(far), 0.01)
+    m = far * v[:7 * n].reshape(n, 7)
+    full = np.stack([np.interp(np.arange(A.n), A.keys, m[:, a]) for a in range(7)], 1)
+    rel = A.ring_sd / A.ring
+    mode_turn, mode_focal, mode_k = np.zeros((2, N, 3)), np.zeros((2, N)), np.zeros((2, N))
+    mode_turn[1, ok], mode_focal[1, ok] = full[i, :3], full[i, 3]
+    mode_k[1] = far * v[7 * n + 20]
+    mode_C = np.stack([rel * (C - at), s * full[:, 4:7].mean(0) @ M.T])
+    h, sag = (A.g[:4] - y0) * s, np.full((4, 4), np.nan)
+    for a, name in enumerate(CORNER_SIDES[corner]):
+        sag[SIDES.index(name)] = A.g[4 + 4 * a:8 + 4 * a] * s
+    sag = np.where(np.isnan(sag), np.nanmean(sag, 0), sag).ravel()
+    mode_h, mode_sag = np.stack([rel * h, far * s * v[7 * n:7 * n + 4]]), np.stack([rel * sag, np.zeros(16)])
+    out = c.dir / "camera_v2.npz"
+    tmp = out.with_name("camera_v2.tmp.npz")
+    np.savez_compressed(tmp, valid=ok, K=K, R=R, C=C, C_t=Ct, moving=True, k=k, sd_px=e,
+                        sd_cm=100 * e / K[:, 0, 0] * np.linalg.norm(C), repeats=np.array([dup.get(f, f) for f in range(N)]),
+                        half=half, rope_heights=h, rope_sag=sag, canvas_sd=y_sd, scale_sd=spec.get("scale_sd", 0.015),
+                        size=np.array([A.w, A.h]), fps=c.fps, span=np.array([h[0] - h[3], rel * (h[0] - h[3]), h[0] - h[3], rel]),
+                        mode_turn=mode_turn, mode_focal=mode_focal, mode_k=mode_k, mode_C=mode_C, mode_rope_heights=mode_h,
+                        mode_rope_sag=mode_sag)
+    os.replace(tmp, out)
+    log(f"position {C.round(3)} m, moves by {(100 * np.nanstd(Ct, 0)).round(1)} cm (sd), range {(100 * np.ptp(Ct[ok], 0)).round(1)} cm; "
+        f"rope heights {h.round(3)}, canvas +- {100 * y_sd:.1f} cm; free directions, 1 sd: size {100 * rel:.1f} %, "
+        f"distance {far * s * 100:.1f} cm with focal {100 * np.nanmedian(mode_focal[1]):+.2f} %")
+    log(f"{ok.sum()} of {N} frames known -> {out}")
+    return out
+
+
 class Camera:
     """The saved camera of a clip. cam = Camera(clip); cam.project(frame, X (N,3) metres) -> pixels (N,2)."""
 
     def __init__(self, clip):
         z = np.load(ROOT / "out" / clip / "camera_v2.npz")
         self.__dict__.update({a: z[a] for a in z.files})
+        if "C_t" not in z.files:                                  # a camera that stands still: the same position everywhere
+            self.C_t = np.tile(self.C, (len(self.valid), 1))
 
     def moved(self, a, b=0.0):
         """The same camera moved by a and b sd along its two free directions (`weak_modes`)."""
@@ -1004,18 +1869,18 @@ class Camera:
         c.R, c.K = self.R.copy(), self.K.copy()
         c.R[ok] = expm(np.einsum("m,mni->ni", w, self.mode_turn[:, ok])) @ self.R[ok]
         c.K[ok, :2, :2] /= (1 - w @ self.mode_focal[:, ok])[:, None, None]
-        c.k, c.C = self.k + w @ self.mode_k, self.C + w @ self.mode_C
+        c.k, c.C, c.C_t = self.k + w @ self.mode_k, self.C + w @ self.mode_C, self.C_t + w @ self.mode_C
         c.rope_heights, c.rope_sag = self.rope_heights + w @ self.mode_rope_heights, self.rope_sag + w @ self.mode_rope_sag
         return c
 
     def project(self, f, X):
-        p = (np.asarray(X, float) - self.C) @ self.R[f].T
+        p = (np.asarray(X, float) - self.C_t[f]) @ self.R[f].T
         q = self.K[f, 0, 0] * p[:, :2] / p[:, 2:]
         r2 = (q ** 2).sum(1, keepdims=True) / (self.size[0] / 2) ** 2
         return self.K[f, :2, 2] + q * (1 + self.k[f] * r2)
 
     def rays(self, f, uv):
-        """Unit directions in ring coordinates of pixels (N,2); a point on the ray is C + s * direction."""
+        """Unit directions in ring coordinates of pixels (N,2); a point on the ray is C_t[f] + s * direction."""
         q0 = np.asarray(uv, float) - self.K[f, :2, 2]
         q = q0
         for _ in range(5):
@@ -1039,6 +1904,7 @@ class Camera:
         lines = [(self.rope(s, i), colour[s]) for s, i in ROPES]
         lines += [(np.linspace(a, b, 100), (255, 255, 0)) for a, b in zip(sq, sq[1:])]
         for X, c in lines:
+            X = X[(X - self.C_t[f]) @ self.R[f, 2] > 0.3]           # not what is behind the camera
             uv = np.clip(self.project(f, X), -9999, 9999)
             cv2.polylines(im, [np.round(uv * 16).astype(np.int32)], False, c, 1, cv2.LINE_AA, 4)
         return im
@@ -1068,7 +1934,10 @@ def main():
     if a.overlay:
         return overlay(a.clip, [int(f) for f in a.frames.split(",")], a.overlay)
     spec = json.loads((ROOT / "core" / "anchors" / f"{a.clip}.json").read_text(encoding="utf-8"))
-    save(a.clip, spec, *solve_clip(a.clip, spec))
+    if spec.get("mode") == "corner":                              # close camera, one corner in view
+        save_corner(a.clip, spec, *solve_corner(a.clip, spec))
+    else:
+        save(a.clip, spec, *solve_clip(a.clip, spec))
 
 
 if __name__ == "__main__":

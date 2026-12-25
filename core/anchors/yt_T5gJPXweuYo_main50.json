@@ -1,0 +1,198 @@
+{
+ "note": "Fury v Joshua, 11 Dec 2026, round 2. One corner in view, close camera on the left apron; everything of this shot is found by itself.",
+ "shot": [
+  0,
+  321
+ ],
+ "mode": "corner",
+ "corner": "FR",
+ "ring_side": 6.096,
+ "scale_sd": 0.015,
+ "ring_side_note": "No published ring size found. The picture gives ring side : rope span = 6.0. Of the usual sizes only 20 ft fits the people (feet and head seen in the wide shot): in their guard Joshua (1.98 m) would be 1.61 / 1.79 / 1.97 m tall and Fury (2.06 m) 1.67 / 1.85 / 2.04 m in an 18 / 20 / 22 ft ring; the upright referee 1.57 / 1.75 / 1.93 m.",
+ "second_view": {
+  "note": "by hand: frame 50 of videos/yt_T5gJPXweuYo_14-23.mp4 (wide shot of the same ring); far side there = our left rope side. Marks: corners of I and X of NETFLIX, there and in our frame.",
+  "size": [
+   1920,
+   1080
+  ],
+  "frame": 28,
+  "side": 0,
+  "spacers": [
+   1.815,
+   3.64
+  ],
+  "px_per_m": 480,
+  "far_ropes": [
+   [
+    [
+     500,
+     960,
+     1400,
+     1800
+    ],
+    [
+     209.3,
+     217.7,
+     219.3,
+     215.4
+    ]
+   ],
+   [
+    [
+     500,
+     960,
+     1400,
+     1800
+    ],
+    [
+     338.8,
+     342.0,
+     341.5,
+     338.2
+    ]
+   ],
+   [
+    [
+     500,
+     960,
+     1400,
+     1800
+    ],
+    [
+     492.9,
+     496.1,
+     495.7,
+     492.6
+    ]
+   ],
+   [
+    [
+     500,
+     960,
+     1400,
+     1800
+    ],
+    [
+     622.3,
+     622.6,
+     622.9,
+     622.9
+    ]
+   ]
+  ],
+  "near_ropes": [
+   [
+    [
+     700,
+     800,
+     1340,
+     1580,
+     1720
+    ],
+    [
+     600.5,
+     601.7,
+     601.5,
+     601.5,
+     600
+    ]
+   ],
+   [
+    [
+     560,
+     1580,
+     1720
+    ],
+    [
+     742,
+     743,
+     742.5
+    ]
+   ],
+   [
+    [
+     560,
+     800,
+     1580,
+     1700
+    ],
+    [
+     905,
+     906,
+     906.5,
+     908
+    ]
+   ],
+   [
+    [
+     1340,
+     1580,
+     1720
+    ],
+    [
+     1041,
+     1040,
+     1042
+    ]
+   ]
+  ],
+  "spacer_far_px": [
+   1644,
+   772
+  ],
+  "spacer_near_px": [
+   1640,
+   729
+  ],
+  "marks": [
+   [
+    1422.8,
+    795.8,
+    546,
+    1029
+   ],
+   [
+    1458,
+    795.8,
+    572,
+    1021
+   ],
+   [
+    1423.6,
+    828.5,
+    690,
+    1064
+   ],
+   [
+    1459.2,
+    828.6,
+    717,
+    1056
+   ],
+   [
+    1486,
+    795,
+    594,
+    1017
+   ],
+   [
+    1484.8,
+    829.5,
+    740,
+    1052
+   ],
+   [
+    1523.5,
+    795.5,
+    620,
+    1009
+   ],
+   [
+    1521,
+    830.5,
+    768,
+    1045
+   ]
+  ]
+ }
+}
