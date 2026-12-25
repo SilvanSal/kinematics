@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Points</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%2338c6f4' stroke-width='4'/><circle cx='16' cy='16' r='3' fill='%2338c6f4'/></svg>">
+<style>
+  :root {
+    --bg:#0e1116; --bg2:#12161c; --panel:#171c23; --card:#1c222b; --line:#262e39; --line2:#323c49;
+    --text:#e8ebef; --soft:#b7c0cb; --muted:#8b96a3; --accent:#3b9eff;
+    --ok:#3ecf8e; --warn:#f5b84a; --bad:#ff6b6b; --f0:#38c6f4; --f1:#ffa43c; --now:var(--f0);
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text);
+    font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; user-select:none; }
+  button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #app { display:grid; height:100%; grid-template:46px minmax(0,1fr) 78px / minmax(0,1fr) 268px; }
+  .num { font-variant-numeric:tabular-nums; }
+
+  header { grid-column:1/3; display:flex; align-items:center; gap:20px; padding:0 16px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .brand { font-weight:650; }
+  .sets { display:flex; gap:2px; background:var(--bg2); border-radius:9px; padding:3px; }
+  .sets button { padding:3px 11px; border-radius:7px; color:var(--muted); font-size:13px; }
+  .sets button:hover { color:var(--text); }
+  .sets button.on { background:var(--card); color:var(--text); }
+  .bar { flex:1; min-width:40px; height:6px; border-radius:3px; background:var(--card); overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--ok); border-radius:3px; transition:width .25s; }
+  .stats { display:flex; gap:18px; color:var(--muted); font-size:13px; }
+  .stats b { color:var(--text); font-weight:600; }
+  #saved { font-size:13px; color:var(--muted); min-width:62px; text-align:right; }
+  #saved.bad { color:var(--bad); font-weight:600; }
+
+  #stage { position:relative; overflow:hidden; background:#07090c; cursor:crosshair; }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #stage.drag { cursor:grabbing; } #stage.look { cursor:default; }
+  .badge { position:absolute; left:14px; top:12px; display:flex; gap:8px; align-items:center; pointer-events:none; }
+  .chip { padding:3px 10px; border-radius:7px; font-size:12.5px; font-weight:600; background:rgba(14,17,22,.82); color:var(--soft); }
+  .chip.test { color:var(--warn); }
+  #film { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); display:none; gap:3px; padding:8px 10px; border-radius:9px; background:rgba(14,17,22,.82); }
+  #film i { width:9px; height:14px; border-radius:2px; background:var(--line2); }
+  #film i.mid { background:var(--ok); } #film i.on { background:#fff; }
+
+  footer { grid-column:1; display:flex; align-items:center; gap:22px; padding:0 18px; border-top:1px solid var(--line); background:var(--bg2); min-width:0; }
+  .ask { display:flex; align-items:center; gap:13px; min-width:0; flex:0 1 auto; }
+  .ask .mark { flex:none; width:6px; height:44px; border-radius:3px; background:var(--now); }
+  .ask .big { font-size:20px; font-weight:650; line-height:1.2; white-space:nowrap; }
+  .ask .who { color:var(--soft); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ask .who b { color:var(--now); font-weight:600; }
+  .keys { display:flex; gap:8px; margin-left:auto; }
+  .key { display:flex; align-items:center; gap:9px; height:44px; padding:0 14px 0 8px; border-radius:10px; background:var(--card); white-space:nowrap; font-weight:550; }
+  .key:hover { background:#242c37; }
+  .key.on { background:var(--now); color:#071017; }
+  kbd { font:600 13px/1 "Segoe UI Variable Text","Segoe UI",sans-serif; min-width:24px; height:26px; padding:0 7px; display:inline-grid; place-items:center;
+    border-radius:6px; background:#2b3542; color:var(--text); }
+  .key.on kbd { background:rgba(0,0,0,.25); color:inherit; }
+
+  aside { grid-column:2; grid-row:2/4; border-left:1px solid var(--line); background:var(--bg2); padding:14px; display:flex; flex-direction:column; gap:12px; overflow:auto; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  .fighter { border-radius:12px; background:var(--panel); padding:11px 12px 12px; }
+  .fighter h3 { margin:0; font-size:14px; font-weight:650; color:var(--c); }
+  .fighter p { margin:0 0 7px; font-size:12.5px; color:var(--muted); }
+  .arm { padding:5px 0; } .arm + .arm { border-top:1px solid var(--line); }
+  .arm .row { display:flex; align-items:center; gap:5px; }
+  .arm .side { width:42px; color:var(--soft); font-size:13px; }
+  .pt { flex:1; height:27px; border-radius:7px; font-size:12px; color:var(--muted); background:var(--card); }
+  .pt:hover { background:#28313d; }
+  .pt.seen { color:#071017; background:var(--c); font-weight:600; }
+  .pt.hidden { color:var(--c); background:none; box-shadow:inset 0 0 0 1.5px var(--c); }
+  .pt.outside, .pt.unknown { text-decoration:line-through; }
+  .pt.now { box-shadow:0 0 0 2px var(--bg2), 0 0 0 4px #fff; }
+  .answers { display:flex; gap:5px; margin:5px 0 0 47px; }
+  .answers .pt { height:23px; font-size:11.5px; min-width:0; } .answers .pt:first-child { flex:1.15; }
+  .answers .pt.seen { background:var(--line2); color:var(--text); font-weight:500; }
+  .help { margin-top:auto; display:grid; grid-template-columns:76px 1fr; gap:5px 10px; align-items:center; font-size:12.5px; color:var(--soft); }
+  .help kbd { height:21px; font-size:11.5px; min-width:21px; padding:0 6px; justify-self:start; }
+  .help button { grid-column:1/3; text-align:left; color:var(--accent); margin-top:4px; }
+  .switch { cursor:pointer; } .switch:hover { color:var(--text); }
+  .switch em { font-style:normal; font-weight:600; color:var(--muted); } .switch em.on { color:var(--ok); }
+
+  #card { position:fixed; inset:0; display:none; place-items:center; background:rgba(5,7,10,.72); z-index:5; }
+  #card > div { width:min(640px,92vw); max-height:92vh; overflow:auto; background:var(--panel); border-radius:16px; padding:26px 30px; box-shadow:0 20px 60px rgba(0,0,0,.5); user-select:text; }
+  #card h2 { margin:0 0 12px; font-size:20px; } #card p { margin:0 0 10px; color:var(--soft); }
+  #card .two { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:8px 12px; align-items:center; margin:14px 0 18px; font-size:13.5px; color:var(--soft); }
+  #card .go { background:var(--accent); color:#04121f; font-weight:650; padding:10px 20px; border-radius:10px; }
+
+  @media (max-width:1240px) { .keys { gap:6px; } .key { padding:0 10px 0 6px; gap:7px; font-size:13px; } footer { gap:14px; padding:0 12px; } .ask .big { font-size:18px; } #app { grid-template-columns:minmax(0,1fr) 236px; } aside { padding:10px; } .stats .less { display:none; } }
+  @media (max-height:700px) { #app { grid-template-rows:42px minmax(0,1fr) 62px; } .fighter p { display:none; } .help .less { display:none; } aside { gap:8px; } .key { height:38px; } .ask .mark { height:38px; } .arm { padding:3px 0; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="brand">Points</span>
+    <div class="sets" id="sets"></div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="stats num" id="stats"></div>
+    <span id="saved"></span>
+  </header>
+  <main id="stage">
+    <canvas id="pic"></canvas><canvas id="over"></canvas>
+    <div class="badge num" id="badge"></div>
+    <div id="film"></div>
+  </main>
+  <aside id="side"></aside>
+  <footer id="foot"></footer>
+</div>
+<div id="card"><div></div></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id), stage = $("stage");
+const COLOUR = ["#38c6f4", "#ffa43c"];
+const JOINT = { fist: "glove", wrist: "wrist", elbow: "elbow", shoulder: "shoulder", knee: "knee", ankle: "ankle" };
+const SIDE = { r: "right", l: "left" };
+const STATE = [["seen", "seen"], ["hidden", "hidden"], ["outside", "not in the picture"], ["unknown", "can't tell"]];
+const ASK = {
+  bend: { keys: [["bent", "bent"], ["half", "half"], ["straight", "straight"]] },
+  side: { keys: [["front", "in front of him"], ["behind", "behind him"], ["free", "beside him"]] },
+  touch: { keys: [["none", "nothing"], ["guard", "his guard"], ["head", "his head"], ["body", "his body"]] } };
+const IDLE = 20000;                                   // a longer break does not count as working time
+
+const set = { ask: true, extra: false, lens: true, hint: false, marks: true, only: "all" };
+try { Object.assign(set, JSON.parse(localStorage.getItem("points.set") || "{}")); } catch { }
+set.marks = true;
+const keep = () => localStorage.setItem("points.set", JSON.stringify(set));
+
+let clips, items, k = -1, item, rec, steps = [], now = null, hiddenMode = false, passed = new Set(), log = [];
+let bmp = null, strip = [], shown = null, view = { s: 1, x: 0, y: 0 }, mouse = null, press = null, stamp = 0, turn = 0, goal = 0;
+const session = { points: 0, ms: 0 };
+
+// ------------------------------------------------------------------------------------------------ steps
+const pointOf = s => rec.fighters[s.a].points[s.name];
+const armOf = (a, side) => rec.fighters[a].arms[side] || {};
+const answered = s => s.q ? armOf(s.a, s.side)[s.q] !== undefined || passed.has(s.id) : pointOf(s) !== undefined;
+
+function plan() {                                       // glove, wrist, elbow, then three quick answers about that arm
+  steps = [];
+  for (const a of [0, 1]) {
+    for (const side of "rl") {
+      for (const j of ["fist", "wrist", "elbow"]) steps.push({ a, side, j, name: `${side}_${j}`, id: `${a}${side}${j}` });
+      const p = ["fist", "wrist", "elbow"].map(j => rec.fighters[a].points[`${side}_${j}`]);
+      const nothing = p.every(q => q && (q.state === "outside" || q.state === "unknown"));
+      if (set.ask && !nothing) for (const q in ASK) steps.push({ a, side, q, id: `${a}${side}${q}` });
+    }
+    if (set.extra) for (const side of "rl") for (const j of ["shoulder", "knee", "ankle"]) steps.push({ a, side, j, name: `${side}_${j}`, id: `${a}${side}${j}` });
+  }
+}
+function next() { plan(); now = steps.find(s => !answered(s)) || null; hiddenMode = false; show(); }
+
+function spend() {
+  const t = performance.now(), ms = Math.min(t - stamp, IDLE);
+  stamp = t; rec.seconds = +(rec.seconds + ms / 1000).toFixed(1); session.ms += ms;
+  return Math.round(ms);
+}
+function remember() { log.push({ fighters: JSON.stringify(rec.fighters), passed: new Set(passed), now }); if (log.length > 200) log.shift(); }
+
+function put(state, uv, took) {
+  if (!now || now.q) return;
+  remember();
+  const p = { state, time: new Date().toISOString().slice(0, 19) + "Z", ms: spend(), zoom: +view.s.toFixed(2) };
+  if (uv) p.uv = [+uv[0].toFixed(2), +uv[1].toFixed(2)];
+  if (suggestion(now)) p.suggested = took ? "accepted" : "moved";
+  rec.fighters[now.a].points[now.name] = p;
+  session.points++;
+  save(); next();
+}
+function answer(value) {
+  remember(); spend();
+  const arms = rec.fighters[now.a].arms;
+  if (value === null) { passed.add(now.id); if (arms[now.side]) delete arms[now.side][now.q]; }
+  else (arms[now.side] ||= {})[now.q] = value;
+  save(); next();
+}
+function undo() {
+  const l = log.pop();
+  if (!l) {                                             // after a restart: take back the last thing that is there
+    plan();
+    const last = steps.filter(answered).pop();
+    if (!last) return move(-1, true);
+    if (last.q) { delete armOf(last.a, last.side)[last.q]; passed.delete(last.id); } else delete rec.fighters[last.a].points[last.name];
+    now = last;
+  } else { rec.fighters = JSON.parse(l.fighters); passed = l.passed; now = l.now; }
+  if (rec.status === "done") rec.status = "open";
+  spend(); hiddenMode = false; plan(); save(); show();
+}
+function suggestion(s) {
+  return set.hint && item && item.suggestion && !s.q ? item.suggestion.points[s.a][s.name] : undefined;
+}
+
+// ------------------------------------------------------------------------------------------------ saving: at once, one after the other
+let queue = new Map(), busy = false;
+function save() {
+  rec.rev++;
+  if (set.hint && item.suggestion) rec.suggestions_shown = true;
+  if (rec.status === "done" && now && steps.some(s => !s.q && !answered(s))) rec.status = "open";
+  items[k].status = rec.status; items[k].seconds = rec.seconds;
+  queue.set(k, JSON.stringify(rec));
+  try { localStorage.setItem("points.unsaved", JSON.stringify([...queue])); } catch { }
+  flush();
+}
+async function flush() {
+  if (busy) return;
+  busy = true;
+  while (queue.size) {
+    const [i, body] = queue.entries().next().value;
+    let r;
+    try { r = await fetch(`/api/item/${i}`, { method: "POST", body, headers: { "Content-Type": "application/json" } }); } catch { }
+    if (r && r.ok) { if (queue.get(i) === body) queue.delete(i); saved("saved"); }
+    else if (r && (r.status === 409 || r.status === 400)) {
+      const text = (await r.json()).detail; queue.delete(i); saved("NOT saved", true);
+      note("This was not saved", `<p>${text}</p><p>Reload the page to go on with what is stored.</p>`, () => location.reload());
+    } else { saved("not saved yet, trying again", true); await new Promise(f => setTimeout(f, 1500)); }
+    try { localStorage.setItem("points.unsaved", JSON.stringify([...queue])); } catch { }
+  }
+  busy = false;
+}
+function saved(text, bad) { $("saved").textContent = text; $("saved").className = bad ? "bad" : ""; }
+addEventListener("beforeunload", e => { if (queue.size) e.preventDefault(); });
+
+// ------------------------------------------------------------------------------------------------ going from frame to frame
+const wanted = i => set.only === "all" || items[i].set === set.only;
+const open = i => items[i].status === "new" || items[i].status === "open";
+function following(from) {
+  for (let n = 1; n <= items.length; n++) { const i = (from + n + items.length) % items.length; if (wanted(i) && open(i)) return i; }
+  return -1;
+}
+function finish(status) {
+  if (status === "done" && steps.some(s => !s.q && !answered(s))) return;
+  spend(); rec.status = status; save();
+  const i = following(k);
+  if (i < 0) return theEnd();
+  go(i);
+}
+function move(by, last) {
+  for (let i = goal + by; i >= 0 && i < items.length; i += by) if (wanted(i)) return go(i);
+}
+const url = (kind, i, f) => `/picture/${kind}/${encodeURIComponent(items[i].clip)}/${f}.jpg`;
+const ahead = new Map();                                // the next frames are fetched while the present one is worked on
+function fetchItem(i) {
+  if (!ahead.has(i)) {
+    const data = fetch(`/api/item/${i}`).then(r => r.json());
+    const bitmap = fetch(url("main", i, items[i].frame)).then(r => r.blob()).then(b => createImageBitmap(b));
+    ahead.set(i, { data, bitmap });
+    for (const p of [data, bitmap]) p.catch(() => ahead.delete(i));
+  }
+  return ahead.get(i);
+}
+async function go(i) {
+  const mine = ++turn, clip = items[i].clip;
+  goal = i;
+  stopFilm();
+  const got = fetchItem(i);
+  let data, picture;
+  try { [data, picture] = await Promise.all([got.data, got.bitmap]); }
+  catch { saved("the tool does not answer", true); return setTimeout(() => mine === turn && go(i), 1500); }
+  if (mine !== turn) return;
+  ahead.delete(i);
+  for (const b of strip) b?.close?.();
+  k = i; item = data; bmp = picture; strip = []; shown = null; passed = new Set(); log = [];
+  rec = data.record || { rev: 0, status: "open", seconds: 0, suggestions_shown: false, fighters: [{ points: {}, arms: {} }, { points: {}, arms: {} }] };
+  if (rec.status === "done") for (const a of [0, 1]) for (const s of "rl") for (const q in ASK) passed.add(`${a}${s}${q}`);
+  stamp = performance.now(); fit(); next();
+  localStorage.setItem("points.at", `${clip}:${items[i].frame}`);
+  const after = following(i);
+  if (after >= 0 && after !== i) fetchItem(after);
+  // the neighbours, nearest first, so that playing starts at once
+  const at = data.strip.indexOf(items[i].frame), order = data.strip.map((_, n) => n).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  strip = new Array(data.strip.length);
+  for (let n = 0; n < order.length; n += 3) {
+    await Promise.all(order.slice(n, n + 3).map(async j => {
+      try { const b = await createImageBitmap(await (await fetch(url("strip", i, data.strip[j]))).blob()); if (mine === turn) strip[j] = b; else b.close(); } catch { }
+    }));
+    if (mine !== turn) return;
+  }
+  if (after >= 0 && after !== i) { const d = await fetchItem(after).data; for (const f of d.strip) { if (mine !== turn) return; await fetch(url("strip", after, f)).then(r => r.blob()).catch(() => { }); } }
+}
+
+// ------------------------------------------------------------------------------------------------ the film round the frame
+let film = null;
+function playFilm() {
+  if (film || !item) return;
+  let j = 0; const f = item.strip, fps = clips[items[k].clip].fps;
+  const tick = () => { while (j < f.length && !strip[j]) j++; if (j >= f.length) j = strip.findIndex(Boolean); if (j < 0) { film = setTimeout(tick, 60); return; }
+    shown = j; draw(); const wait = Math.max(40, Math.min(200, 4000 * ((f[j + 1] ?? f[j] + 1) - f[j]) / fps)); j = j + 1 >= f.length ? 0 : j + 1; film = setTimeout(tick, j ? wait : wait + 250); };
+  film = 1; tick();
+}
+function stopFilm() { clearTimeout(film); film = null; if (shown !== null) { shown = null; draw(); } }
+function stepFilm(by) {
+  if (!item) return;
+  const mid = item.strip.indexOf(items[k].frame), j = Math.max(0, Math.min(item.strip.length - 1, (shown ?? mid) + by));
+  if (strip[j] || j === mid) { shown = j === mid ? null : j; draw(); }
+}
+
+// ------------------------------------------------------------------------------------------------ drawing
+const pic = $("pic"), over = $("over"), P = pic.getContext("2d", { alpha: false }), O = over.getContext("2d");
+let W = 0, H = 0, D = 1, waiting = false;
+let painted = "";
+function resize() { painted = ""; const r = stage.getBoundingClientRect(); D = devicePixelRatio || 1; W = r.width; H = r.height;
+  for (const c of [pic, over]) { c.width = Math.round(W * D); c.height = Math.round(H * D); } }
+new ResizeObserver(() => { resize(); if (item) { fit(); draw(); } }).observe(stage);
+function fit(whole) {
+  if (!item) return;
+  const [w, h] = clips[items[k].clip].size, v = whole ? [0, 0, w, h] : [...item.view];
+  if (!whole && !set.extra) v[3] = v[1] + .85 * (v[3] - v[1]);      // arms only: the lower legs need no room
+  view.s = Math.min(W / (v[2] - v[0]), H / (v[3] - v[1]));
+  view.x = W / 2 - view.s * (v[0] + v[2]) / 2; view.y = H / 2 - view.s * (v[1] + v[3]) / 2; bound();
+}
+function bound() {
+  const [w, h] = clips[items[k].clip].size, edge = (v, size, room) => size * view.s <= room ? (room - size * view.s) / 2 : Math.min(0, Math.max(room - size * view.s, v));
+  view.x = edge(view.x, w, W); view.y = edge(view.y, h, H);
+}
+function draw() { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; paint(); }); } }
+function paint() {
+  if (!bmp) return;
+  const im = shown === null ? bmp : strip[shown] || bmp, key = [k, shown, view.s, view.x, view.y, W, H, D, im === bmp].join();
+  if (key !== painted) {                                // the big picture only when it changed: moving the mouse stays light
+    painted = key; P.setTransform(D, 0, 0, D, 0, 0); P.fillStyle = "#07090c"; P.fillRect(0, 0, W, H);
+    P.imageSmoothingEnabled = view.s < 6; P.imageSmoothingQuality = "high";
+    P.drawImage(im, view.x, view.y, bmp.width * view.s, bmp.height * view.s);
+  }
+  O.setTransform(D, 0, 0, D, 0, 0); O.clearRect(0, 0, W, H);
+  if (set.marks && shown === null) marks(O, uv => [(uv[0] + .5) * view.s + view.x, (uv[1] + .5) * view.s + view.y], 1);
+  if (mouse && shown === null && !press?.drag) pointer();
+  const f = $("film"), on = shown !== null;
+  f.style.display = on ? "flex" : "none";
+  if (on) { if (f.childElementCount !== item.strip.length) f.innerHTML = item.strip.map(n => `<i class="${n === items[k].frame ? "mid" : ""}"></i>`).join(""); [...f.children].forEach((c, n) => c.classList.toggle("on", n === shown)); }
+  stage.classList.toggle("look", on);
+}
+function line(c, a, b, colour, width, dash) { for (const [s, w] of [["rgba(0,0,0,.6)", width + 2], [colour, width]]) { c.strokeStyle = s; c.lineWidth = w; c.setLineDash(dash || []); c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); } c.setLineDash([]); }
+function ring(c, p, r, colour, dash, width = 2) { for (const [s, w] of [["rgba(0,0,0,.6)", width + 2], [colour, width]]) { c.strokeStyle = s; c.lineWidth = w; c.setLineDash(dash ? [4, 3] : []); c.beginPath(); c.arc(...p, r, 0, 7); c.stroke(); } c.setLineDash([]); }
+function text(c, s, x, y, colour, size = 12) { c.font = `650 ${size}px "Segoe UI",sans-serif`; c.lineWidth = 3; c.lineJoin = "round"; c.strokeStyle = "rgba(0,0,0,.75)"; c.strokeText(s, x, y); c.fillStyle = colour; c.fillText(s, x, y); }
+function marks(c, at, big) {
+  for (const a of [0, 1]) for (const side of "rl") {
+    const pts = rec.fighters[a].points, get = j => pts[`${side}_${j}`], col = COLOUR[a];
+    for (const [i, j] of [["fist", "wrist"], ["wrist", "elbow"], ["elbow", "shoulder"], ["knee", "ankle"]]) {
+      const p = get(i), q = get(j); if (!p?.uv || !q?.uv) continue;
+      const x = at(p.uv), y = at(q.uv), d = Math.hypot(y[0] - x[0], y[1] - x[1]), r = i === "fist" ? 9 : 5; if (d < r + 6) continue;
+      line(c, [x[0] + (y[0] - x[0]) * r / d, x[1] + (y[1] - x[1]) * r / d], [y[0] - (y[0] - x[0]) * 5 / d, y[1] - (y[1] - x[1]) * 5 / d], col, 1.5 * big, p.state === "hidden" || q.state === "hidden" ? [5, 4] : null);
+    }
+    for (const j in JOINT) { const p = get(j); if (!p?.uv) continue; const x = at(p.uv);
+      ring(c, x, j === "fist" ? 9 : 5, col, p.state === "hidden"); c.fillStyle = col; c.fillRect(x[0] - 1, x[1] - 1, 2, 2);
+      if (j === "fist") text(c, side.toUpperCase(), x[0] + 11, x[1] - 7, col); }
+  }
+  const s = now && suggestion(now);
+  if (s) { const x = at(s); c.save(); c.translate(...x); c.rotate(Math.PI / 4); for (const [col, w] of [["rgba(0,0,0,.6)", 4], ["#fff", 2]]) { c.strokeStyle = col; c.lineWidth = w; c.strokeRect(-6, -6, 12, 12); } c.restore(); text(c, "Enter = take it", x[0] + 13, x[1] + 4, "#fff"); }
+}
+function pointer() {
+  const [x, y] = mouse, u = (x - view.x) / view.s, v = (y - view.y) / view.s, aim = now && !now.q, col = now ? COLOUR[now.a] : "#fff";
+  if (set.lens && aim) {                               // the lens stands beside the cursor and shows real picture dots, enlarged
+    const r = Math.min(105, H / 5), z = Math.max(2, view.s * 2), right = x + 34 + 2 * r < W, up = y - 34 - 2 * r > 0;
+    const cx = x + (right ? 1 : -1) * (30 + r), cy = y + (up ? -1 : 1) * (22 + r);
+    O.save(); O.beginPath(); O.arc(cx, cy, r, 0, 7); O.fillStyle = "#07090c"; O.fill(); O.clip();
+    const n = r / z, sx = Math.floor(u - n) - 1, sy = Math.floor(v - n) - 1, sw = Math.ceil(2 * n) + 3;
+    O.imageSmoothingEnabled = true; O.imageSmoothingQuality = "high";
+    O.drawImage(bmp, sx, sy, sw, sw, cx + (sx - u) * z, cy + (sy - v) * z, sw * z, sw * z);
+    O.strokeStyle = col; O.lineWidth = 1.5; O.beginPath();
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { O.moveTo(cx + 9 * a, cy + 9 * b); O.lineTo(cx + 26 * a, cy + 26 * b); }
+    O.stroke(); O.fillStyle = col; O.fillRect(cx - 1, cy - 1, 2, 2); O.restore();
+    ring(O, [cx, cy], r, col, hiddenMode, 2.5);
+  }
+  if (aim) { const t = `${SIDE[now.side]} ${JOINT[now.j]}${hiddenMode ? "?" : ""}`; O.font = '650 13px "Segoe UI",sans-serif'; const w = O.measureText(t).width, tx = x + 16 + w > W ? x - 16 - w : x + 16, ty = Math.min(y + 26, H - 6); text(O, t, tx, ty, col, 13); }
+}
+
+// ------------------------------------------------------------------------------------------------ the words round it
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`);
+function show() {
+  const it = items[k], clip = clips[it.clip], F = clip.fighters;
+  $("badge").innerHTML = `<span class="chip ${it.set}">${it.set === "test" ? "Test, no hints" : "Training"}</span><span class="chip">${esc(clip.fight)}, frame ${it.frame}</span>`;
+  // what to do now
+  const col = now ? COLOUR[now.a] : "#3ecf8e"; document.documentElement.style.setProperty("--now", col);
+  let big, who, keys = "", key = (n, label, on) => `<button class="key ${on ? "on" : ""}" data-key="${n}"><kbd>${n}</kbd>${label}</button>`;
+  if (!now) { big = "All points set"; who = "Look once more, then go on"; keys = key("Enter", "next frame", true); }
+  else {
+    who = `<b>${esc(F[now.a].name)}</b>${F[now.a].look ? ", " + esc(F[now.a].look) : ""}`;
+    if (now.q) { const armed = armOf(now.a, now.side)[now.q]; big = `${cap(SIDE[now.side])} ${now.q === "touch" ? "glove touches" : "arm is"}`;
+      keys = ASK[now.q].keys.map(([v, label], n) => key(n + 1, label, armed === v)).join("") + key("Enter", "leave out"); }
+    else { big = `${cap(SIDE[now.side])} ${JOINT[now.j]}`; if (hiddenMode) who = "Hidden: click your best guess, or press 2 again for no guess";
+      keys = STATE.map(([v, label], n) => key(n + 1, label, n === (hiddenMode ? 1 : 0))).join(""); }
+  }
+  $("foot").innerHTML = `<div class="ask"><span class="mark"></span><div style="min-width:0"><div class="big">${big}</div><div class="who">${who}</div></div></div><div class="keys">${keys}</div>`;
+  // both fighters at a glance
+  const button = (s, label, cls) => `<button class="pt ${cls} ${now && now.id === s ? "now" : ""}" data-step="${s}">${label}</button>`;
+  $("side").innerHTML = [0, 1].map(a => `<section class="fighter" style="--c:${COLOUR[a]}"><h3>${esc(F[a].name)}</h3><p>${esc(F[a].look) || "&nbsp;"}</p>` + [..."rl"].map(side => {
+    const pt = j => button(`${a}${side}${j}`, JOINT[j], rec.fighters[a].points[`${side}_${j}`]?.state || ""), arm = armOf(a, side);
+    const words = { half: "half", front: "front", behind: "behind", free: "beside", none: "no touch" };
+    return `<div class="arm"><div class="row"><span class="side">${cap(SIDE[side])}</span>${["fist", "wrist", "elbow"].map(pt).join("")}</div>` +
+      (set.ask ? `<div class="answers">${Object.keys(ASK).map(q => button(`${a}${side}${q}`, arm[q] ? words[arm[q]] || arm[q] : { bend: "bend", side: "where", touch: "touch" }[q], arm[q] ? "seen" : "")).join("")}</div>` : "") +
+      (set.extra ? `<div class="answers">${["shoulder", "knee", "ankle"].map(pt).join("")}</div>` : "") + `</div>`; }).join("") + `</section>`).join("") + help(it);
+  progress(); draw();
+}
+const cap = s => s[0].toUpperCase() + s.slice(1);
+function help(it) {
+  const sw = (key, name, on, less) => `<kbd class="${less}">${key}</kbd><span class="switch ${less}" data-key="${key}">${name} <em class="${on ? "on" : ""}">${on ? "on" : "off"}</em></span>`;
+  return `<div class="help"><kbd>Space</kbd><span>hold: play slowly</span><kbd>Backspace</kbd><span>undo</span><kbd>S</kbd><span class="switch" data-key="S">skip this frame</span>` +
+    (it.set === "train" ? sw("G", "our guess", set.hint, "") : "") + sw("Q", "arm questions", set.ask, "less") + sw("X", "shoulders and legs", set.extra, "less") + sw("M", "lens", set.lens, "less") +
+    `<button data-key="?">All keys (?)</button></div>`;
+}
+function progress() {
+  const count = s => { const q = items.filter(i => s === "all" || i.set === s); return [q.filter(i => i.status === "done" || i.status === "skipped").length, q.length]; };
+  $("sets").innerHTML = [["all", "All"], ["test", "Test"], ["train", "Training"]].map(([s, n]) => `<button class="num ${set.only === s ? "on" : ""}" data-set="${s}">${n} ${count(s).join("/")}</button>`).join("");
+  const [d, n] = count(set.only); $("bar").style.width = `${100 * d / n}%`;
+  const rate = session.ms > 5000 ? Math.round(session.points / (session.ms / 60000)) : null;
+  const t = items.filter(i => i.status === "done" && i.seconds > 0).map(i => i.seconds).sort((a, b) => a - b), typical = t.length > 2 ? t[t.length >> 1] : null;
+  $("stats").innerHTML = (rate !== null ? `<span><b>${rate}</b> points a minute</span>` : "") + (typical ? `<span class="less"><b>${Math.round(typical)}</b> s a frame</span><span>about <b>${Math.max(1, Math.round(typical * (n - d) / 60))}</b> min left</span>` : "");
+}
+function note(title, html, done) { const c = $("card"); c.firstElementChild.innerHTML = `<h2>${title}</h2>${html}<button class="go">OK</button>`; c.style.display = "grid"; c.done = done; c.querySelector(".go").focus({ focusVisible: false }); }
+function closeNote() { const c = $("card"); c.style.display = "none"; stamp = performance.now(); const f = c.done; c.done = null; f?.(); }
+function theEnd() {
+  progress(); const left = items.some((_, i) => open(i));
+  note(left ? "This set is finished" : "All frames are done", `<p>Everything is saved. Thank you.</p><p>${left ? "The other set still has open frames: choose it at the top left." : "New frames can be added with core.label.choose."}</p>`);
+}
+function helpCard() {
+  const rows = [["Click", "point is seen here"], ["Right click", "hidden, best guess here"], ["1 2 3 4", "seen, hidden, not in the picture, can't tell; or the answers"], ["Enter", "next frame, leave a question out, take our guess"],
+    ["Space", "hold: play the moment slowly"], ["← →", "one picture back or on"], ["Wheel", "zoom at the cursor"], ["Drag", "move the picture"], ["F  0", "both fighters, whole picture"], ["Backspace", "undo"], ["S", "skip this frame"], ["Page ↑ ↓", "frame before, frame after"],
+    ["G", "show our guess (training only)"], ["Q", "arm questions on or off"], ["X", "shoulders, knees, ankles on or off"], ["M  V", "lens, marks on or off"]];
+  note("How it works", `<p>The tool asks for one point after the other. Click the middle of the glove, the wrist where the glove ends, and the middle of the elbow. Right and left are the boxer's own.</p><p>A blurred glove is easier to understand in motion: hold Space. If you cannot see a point but know about where it is, right click. If you have no idea, press 4. A wrong guess is worse than "can't tell".</p>
+    <div class="two">${rows.map(([a, b]) => `<span>${a.split("  ").map(x => `<kbd>${x}</kbd>`).join(" ")}</span><span>${b}</span>`).join("")}</div>`, () => localStorage.setItem("points.help", "1"));
+}
+
+// ------------------------------------------------------------------------------------------------ hands
+function act(key) {
+  if ($("card").style.display === "grid") { if (["Enter", "Escape", " "].includes(key)) closeNote(); return; }
+  if (!item) return;
+  const n = "1234".indexOf(key);
+  if (key.length === 1) key = key.toLowerCase();
+  const toggle = (name, after) => { set[name] = !set[name]; keep(); after ? after() : show(); };
+  if (n >= 0 && now) {
+    if (shown !== null) stopFilm();
+    if (now.q) { const o = ASK[now.q].keys[n]; if (o) answer(o[0]); }
+    else if (n === 0) { hiddenMode = false; show(); }
+    else if (n === 1) { if (hiddenMode) put("hidden"); else { hiddenMode = true; show(); } }
+    else put(STATE[n][0]);
+  }
+  else if (key === "Enter") { if (!now) finish("done"); else if (now.q) answer(null); else { const s = suggestion(now); if (s && shown === null) put(hiddenMode ? "hidden" : "seen", s, true); } }
+  else if (key === "Backspace") undo();
+  else if (key === "s") finish("skipped");
+  else if (key === "ArrowLeft" || key === "ArrowRight") { stopTimer(); stepFilm(key === "ArrowLeft" ? -1 : 1); }
+  else if (key === "Escape") { stopFilm(); hiddenMode = false; show(); }
+  else if (key === "f" || key === "0") { fit(key === "0"); draw(); }
+  else if (key === "m") toggle("lens"); else if (key === "v") toggle("marks");
+  else if (key === "q") toggle("ask", next); else if (key === "x") toggle("extra", () => { fit(); next(); });
+  else if (key === "g" && items[k].set === "train") toggle("hint");
+  else if (key === "PageUp") move(-1); else if (key === "PageDown") move(1);
+  else if (key === "?" || key === "h") helpCard();
+}
+function stopTimer() { clearTimeout(film); film = null; }
+addEventListener("keydown", e => {
+  if (e.altKey || e.metaKey) return;
+  if (e.ctrlKey) { if (e.key.toLowerCase() === "z") { e.preventDefault(); act("Backspace"); } return; }
+  if (e.key === " ") { e.preventDefault(); if ($("card").style.display === "grid") { if (!e.repeat) act(" "); } else if (!e.repeat) playFilm(); return; }
+  if (e.repeat && !e.key.startsWith("Arrow")) return;
+  if (/^(Arrow|Page|Backspace|Enter|Escape)/.test(e.key) || e.key.length === 1) { e.preventDefault(); act(e.key); }
+});
+addEventListener("keyup", e => { if (e.key === " ") stopFilm(); });
+addEventListener("blur", () => stopFilm());
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-key],[data-step],[data-set],.go"); if (!b) return;
+  b.blur?.();
+  if (b.classList.contains("go")) closeNote();
+  else if (b.dataset.key) act(b.dataset.key);
+  else if (b.dataset.set) { set.only = b.dataset.set; keep(); if (!wanted(k) || !open(k)) { const i = following(k); i < 0 ? theEnd() : go(i); } progress(); }
+  else { plan(); now = steps.find(s => s.id === b.dataset.step) || now; hiddenMode = false; show(); }
+});
+
+const place = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+stage.addEventListener("pointerdown", e => { if (!item) return; press = { at: place(e), button: e.button, x: view.x, y: view.y }; stage.setPointerCapture(e.pointerId); });
+stage.addEventListener("pointermove", e => {
+  mouse = place(e);
+  if (press) { const dx = mouse[0] - press.at[0], dy = mouse[1] - press.at[1];
+    if (press.drag || Math.hypot(dx, dy) > 5) { press.drag = true; stage.classList.add("drag"); view.x = press.x + dx; view.y = press.y + dy; bound(); } }
+  draw();
+});
+stage.addEventListener("pointerup", e => {
+  const p = press; press = null; stage.classList.remove("drag");
+  if (!p || p.drag || p.button === 1) return draw();
+  if (shown !== null) return stopFilm();                // never set a point while a neighbour is on show
+  const u = (p.at[0] - view.x) / view.s - .5, v = (p.at[1] - view.y) / view.s - .5, [w, h] = clips[items[k].clip].size;
+  if (now && !now.q && u > -.5 && v > -.5 && u < w - .5 && v < h - .5) put(p.button === 2 || hiddenMode ? "hidden" : "seen", [u, v]);
+});
+stage.addEventListener("pointercancel", () => { press = null; stage.classList.remove("drag"); });
+stage.addEventListener("pointerleave", () => { mouse = null; draw(); });
+stage.addEventListener("contextmenu", e => e.preventDefault());
+stage.addEventListener("wheel", e => {
+  e.preventDefault(); if (!item) return;
+  const [x, y] = mouse = place(e), least = Math.min(W / bmp.width, H / bmp.height), px = e.deltaMode ? e.deltaY * 33 : e.deltaY;
+  const s = Math.min(24, Math.max(least, view.s * Math.exp(-Math.max(-240, Math.min(240, px)) * (e.ctrlKey ? .01 : .0018))));
+  view.x = x - (x - view.x) * s / view.s; view.y = y - (y - view.y) * s / view.s; view.s = s; bound(); draw();
+}, { passive: false });
+
+(async () => {
+  let d; try { d = await (await fetch("/api/state")).json(); } catch { return saved("the tool does not answer", true); }
+  clips = d.clips; items = d.items; resize();
+  let left = []; try { left = JSON.parse(localStorage.getItem("points.unsaved") || "[]"); } catch { }
+  if (left.length && localStorage.getItem("points.folder") === d.folder) {       // the window was closed before the last save got through
+    for (const [i, body] of left) await fetch(`/api/item/${i}`, { method: "POST", body, headers: { "Content-Type": "application/json" } }).catch(() => { });
+    items = (await (await fetch("/api/state")).json()).items;
+  }
+  localStorage.removeItem("points.unsaved"); localStorage.setItem("points.folder", d.folder);
+  if (d.test_run) document.querySelector(".brand").textContent = "Points (trial folder)";
+  const half = items.findIndex((q, i) => q.status === "open" && wanted(i)), i = half >= 0 ? half : following(-1);
+  if (i >= 0) await Promise.race([go(i), new Promise(f => setTimeout(f, 400))]); else { go(0); theEnd(); }
+  if (!localStorage.getItem("points.help")) helpCard();
+})();
+</script>
+</body>
+</html>

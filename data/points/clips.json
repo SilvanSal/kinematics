@@ -1,0 +1,145 @@
+{
+ "yt_0vnOfawuQF4_5-13": {
+  "fight": "Tyson - McNeeley 1995",
+  "n": 480,
+  "fps": 60.0,
+  "size": [
+   1920,
+   1080
+  ],
+  "slow": 1.0,
+  "margin": 30,
+  "use": [
+   [
+    150,
+    458
+   ]
+  ],
+  "fighters": [
+   {
+    "name": "Mike Tyson",
+    "look": "black shorts",
+    "tracks": [
+     10
+    ],
+    "height_m": 1.816
+   },
+   {
+    "name": "Peter McNeeley",
+    "look": "green shorts",
+    "tracks": [
+     9,
+     948
+    ],
+    "height_m": 1.88
+   }
+  ],
+  "test": [
+   [
+    52,
+    110
+   ],
+   [
+    380,
+    430
+   ]
+  ],
+  "whole": null,
+  "how": "given: [[52, 110], [380, 430]]; the others drawn at random among the exchanges"
+ },
+ "yt_isLkzN3d7rA": {
+  "fight": "Ali - Frazier 1971",
+  "n": 2448,
+  "fps": 60.0,
+  "size": [
+   1920,
+   1080
+  ],
+  "slow": 2.16,
+  "margin": 65,
+  "use": [
+   [
+    30,
+    830
+   ]
+  ],
+  "fighters": [
+   {
+    "name": "Muhammad Ali",
+    "look": "red shorts",
+    "tracks": [
+     1
+    ],
+    "height_m": 1.905
+   },
+   {
+    "name": "Joe Frazier",
+    "look": "green shorts",
+    "tracks": [
+     19,
+     192
+    ],
+    "height_m": 1.816
+   }
+  ],
+  "test": [
+   [
+    93,
+    150
+   ],
+   [
+    414,
+    471
+   ],
+   [
+    1000,
+    1035
+   ]
+  ],
+  "whole": null,
+  "how": "given: [[1000, 1035]]; the others drawn at random among the exchanges"
+ },
+ "yt_T5gJPXweuYo_main50": {
+  "fight": "Fury - Joshua",
+  "n": 322,
+  "fps": 50.0,
+  "size": [
+   1920,
+   1080
+  ],
+  "slow": 1.0,
+  "margin": 25,
+  "use": [
+   [
+    0,
+    321
+   ]
+  ],
+  "fighters": [
+   {
+    "name": "Anthony Joshua",
+    "look": "white gloves, black shorts",
+    "tracks": [
+     1
+    ],
+    "height_m": 1.98
+   },
+   {
+    "name": "Tyson Fury",
+    "look": "green gloves, green-gold shorts",
+    "tracks": [
+     2
+    ],
+    "height_m": 2.06
+   }
+  ],
+  "test": [
+   [
+    240,
+    321
+   ]
+  ],
+  "whole": null,
+  "how": "given: [[240, 321]]; the others drawn at random among the exchanges"
+ }
+}
